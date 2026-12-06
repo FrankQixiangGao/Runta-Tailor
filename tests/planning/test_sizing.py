@@ -2,7 +2,7 @@
 
 import pytest
 
-from tailor.planning.sizing import TaskFields, build_plan, parse_task_fields
+from backend.planning.sizing import TaskFields, build_plan, parse_task_fields
 
 
 def fields(**changes) -> TaskFields:

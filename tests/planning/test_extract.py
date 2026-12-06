@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tailor.planning.extract import ClaudeExtractor, ExtractionError, fields_from_model_json
+from backend.planning.extract import ClaudeExtractor, ExtractionError, fields_from_model_json
 
 
 class FakeClaude:

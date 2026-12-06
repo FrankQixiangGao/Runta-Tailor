@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-// The Python backend address during development (see ../tailor/server.py).
+// The Python backend address during development (see ../backend/server.py).
 const BACKEND = "http://127.0.0.1:5178";
 
 export default defineConfig({
@@ -13,7 +13,7 @@ export default defineConfig({
   // `npm run dev`: Vite serves the page on its own port and passes /api calls on
   // to the Python backend, so the browser only ever talks to one address.
   // changeOrigin stays false so the backend sees the same Host the browser used.
-  // Its "is this request from our own page?" check (../tailor/api/security.py)
+  // Its "is this request from our own page?" check (../backend/api/security.py)
   // compares Host with Origin, and both are then the Vite address.
   server: {
     proxy: {

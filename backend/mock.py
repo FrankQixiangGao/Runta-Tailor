@@ -7,9 +7,9 @@ realistic values, but they are CANNED, not measured for the current run.
 
 import re
 
-from tailor.planning.extract import checked_fields
-from tailor.planning.sizing import TaskFields
-from tailor.runta.flow import Timing
+from backend.planning.extract import checked_fields
+from backend.planning.sizing import TaskFields
+from backend.runta.flow import Timing
 
 # Short waits so the demo still shows its steps without feeling slow.
 MOCK_TIMING = Timing(poll_interval_seconds=0.2, timeout_seconds=10, savings_attempts=2)

@@ -16,11 +16,11 @@ from pathlib import Path
 import uvicorn
 from dotenv import load_dotenv
 
-from tailor.api.routes import PUBLIC_DIR, AppConfig, create_app
-from tailor.mock import MOCK_TIMING, MockRunta, mock_extract
-from tailor.planning.extract import ClaudeExtractor, make_claude_client
-from tailor.runta.client import RuntaClient
-from tailor.runta.flow import LIVE_TIMING
+from backend.api.routes import PUBLIC_DIR, AppConfig, create_app
+from backend.mock import MOCK_TIMING, MockRunta, mock_extract
+from backend.planning.extract import ClaudeExtractor, make_claude_client
+from backend.runta.client import RuntaClient
+from backend.runta.flow import LIVE_TIMING
 
 FRONTEND_DIR = PUBLIC_DIR.parent / "frontend"
 BUILD_COMMAND = "make build"

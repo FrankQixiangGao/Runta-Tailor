@@ -18,9 +18,9 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]
 
-# Tells pip which folder is the code (everything under tailor/).
+# Tells pip which folder is the code (everything under backend/).
 [tool.setuptools.packages.find]
-include = ["tailor*"]
+include = ["backend*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

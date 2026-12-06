@@ -106,13 +106,13 @@ worth reading:
 ## Where things live
 
 ```
-tailor/              Python backend
+backend/             Python backend
   server.py          START HERE: reads all settings, picks mock or live, starts the server
   api/               routes.py (the 3 endpoints) and security.py (checks on every request)
   planning/          extract.py (the one Claude call), sizing.py (rules), pricing.py (prices)
   runta/             client.py (one method per Runta call), flow.py (the launch steps)
   mock.py            offline stand-ins for Claude and Runta
-tests/               pytest, same folders as tailor/
+tests/               pytest, same folders as backend/
 frontend/src/        the page: App.tsx (START HERE: state and steps), components/,
                      api.ts, types.ts, format.ts, styles.css
 Makefile             every command
@@ -124,7 +124,7 @@ Every source file starts with a short comment saying what it is for and why.
 ## Keys and safety
 
 - Keys live only in `.env` (gitignored). One function reads them (`read_settings` in
-  `tailor/server.py`). They never reach the browser or the log. Mock mode never opens
+  `backend/server.py`). They never reach the browser or the log. Mock mode never opens
   `.env`.
 - The server listens on `127.0.0.1` only and rejects requests from other websites.
 - Raw error text from Runta or Anthropic is not logged or shown, only the HTTP status

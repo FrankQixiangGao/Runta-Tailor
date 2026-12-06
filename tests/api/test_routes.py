@@ -10,10 +10,10 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
-from tailor.api.routes import PUBLIC_DIR, AppConfig, create_app
-from tailor.mock import MockRunta, mock_extract
-from tailor.runta import flow
-from tailor.runta.client import RuntaApiError
+from backend.api.routes import PUBLIC_DIR, AppConfig, create_app
+from backend.mock import MockRunta, mock_extract
+from backend.runta import flow
+from backend.runta.client import RuntaApiError
 
 FAST = flow.Timing(poll_interval_seconds=0.001, timeout_seconds=2, savings_attempts=1)
 S_FIELDS = {"task_size": "S", "usage": "test", "budget_usd": None, "runs_per_day": 1}

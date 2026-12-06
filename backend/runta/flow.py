@@ -14,8 +14,8 @@ from typing import Protocol
 import httpx
 from pydantic import BaseModel
 
-from tailor.planning.sizing import Plan
-from tailor.runta.client import RuntaApiError
+from backend.planning.sizing import Plan
+from backend.runta.client import RuntaApiError
 
 
 class RuntaApi(Protocol):

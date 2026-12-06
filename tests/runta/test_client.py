@@ -8,7 +8,7 @@ import json
 import httpx
 import pytest
 
-from tailor.runta.client import RuntaApiError, RuntaClient
+from backend.runta.client import RuntaApiError, RuntaClient
 
 TOKEN = "test-token-not-real"
 

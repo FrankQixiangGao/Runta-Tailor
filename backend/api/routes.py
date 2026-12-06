@@ -27,14 +27,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
-from tailor.api import security
-from tailor.planning import pricing
-from tailor.planning.extract import FOLLOW_UP_QUESTIONS, ExtractionError, ModelUnavailableError
-from tailor.planning.sizing import TaskFields, build_plan, parse_task_fields
-from tailor.runta import flow
-from tailor.runta.client import RuntaApiError
+from backend.api import security
+from backend.planning import pricing
+from backend.planning.extract import FOLLOW_UP_QUESTIONS, ExtractionError, ModelUnavailableError
+from backend.planning.sizing import TaskFields, build_plan, parse_task_fields
+from backend.runta import flow
+from backend.runta.client import RuntaApiError
 
-log = logging.getLogger("tailor")
+log = logging.getLogger("backend")
 
 MAX_DESCRIPTION_CHARS = 2000
 MAX_ANSWER_CHARS = 200

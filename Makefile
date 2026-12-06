@@ -19,13 +19,13 @@ build:  ## Build the page (React) into public/, which the backend serves
 	cd frontend && npm run build
 
 mock: build  ## Demo with no keys and no network: http://localhost:5178
-	MOCK_MODE=1 $(PYTHON) -m tailor.server
+	MOCK_MODE=1 $(PYTHON) -m backend.server
 
 mock-no-provider: build  ## Mock demo of the "add a model provider" screen
-	MOCK_MODE=1 MOCK_NO_PROVIDER=1 $(PYTHON) -m tailor.server
+	MOCK_MODE=1 MOCK_NO_PROVIDER=1 $(PYTHON) -m backend.server
 
 live: build  ## Real Runta + Anthropic calls (needs .env; creates a billable agent)
-	$(PYTHON) -m tailor.server
+	$(PYTHON) -m backend.server
 
 dev:  ## Page with live reload (run `make mock` in another terminal first)
 	cd frontend && npm run dev

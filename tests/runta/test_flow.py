@@ -3,10 +3,10 @@
 import httpx
 import pytest
 
-from tailor.mock import MockRunta
-from tailor.planning.sizing import build_plan, parse_task_fields
-from tailor.runta import flow
-from tailor.runta.client import RuntaApiError
+from backend.mock import MockRunta
+from backend.planning.sizing import build_plan, parse_task_fields
+from backend.runta import flow
+from backend.runta.client import RuntaApiError
 
 FAST = flow.Timing(poll_interval_seconds=0.001, timeout_seconds=0.05, savings_attempts=1)
 PLAN = build_plan(parse_task_fields({"task_size": "S", "usage": "test", "runs_per_day": 1}))

@@ -2,7 +2,7 @@
 
 import pytest
 
-from tailor.mock import mock_extract
+from backend.mock import mock_extract
 
 
 @pytest.mark.parametrize(

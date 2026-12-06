@@ -2,7 +2,7 @@
 
 import os
 
-from tailor.server import page_build_problem
+from backend.server import page_build_problem
 
 
 def make_project(tmp_path, source_time: float, build_time: float | None):

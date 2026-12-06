@@ -2,7 +2,7 @@
 
 import pytest
 
-from tailor.planning import pricing
+from backend.planning import pricing
 
 
 def test_unit_prices_reproduce_a_real_bill():

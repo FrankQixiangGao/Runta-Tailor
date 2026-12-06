@@ -11,7 +11,7 @@ import json
 import anthropic
 from pydantic import ValidationError
 
-from tailor.planning.sizing import MAX_BUDGET_USD, MAX_RUNS_PER_DAY, TaskFields, parse_task_fields
+from backend.planning.sizing import MAX_BUDGET_USD, MAX_RUNS_PER_DAY, TaskFields, parse_task_fields
 
 MODEL = "claude-haiku-5-5"
 

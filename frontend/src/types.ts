@@ -1,6 +1,6 @@
 // The shapes of the JSON the Python backend sends and expects.
 // Field names are snake_case because they come straight from Python
-// (see tailor/planning/sizing.py and tailor/runta/flow.py).
+// (see backend/planning/sizing.py and backend/runta/flow.py).
 
 export interface Status {
   mock_mode: boolean;
