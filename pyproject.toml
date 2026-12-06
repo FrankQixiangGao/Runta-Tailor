@@ -1,0 +1,26 @@
+# The one config file for the Python backend: dependencies and test settings.
+
+[project]
+name = "runta-tailor"
+version = "0.1.0"
+description = "Runta Tailor: budget-first setup prototype for Runta. Describe a task, get a sized agent with suspend policies, see the token savings."
+requires-python = ">=3.11"
+# Each dependency is held to its current major version, so a future breaking
+# release cannot change behavior unnoticed.
+dependencies = [
+    "fastapi>=0.115,<1",       # the local web server
+    "uvicorn>=0.30,<1",        # runs FastAPI
+    "httpx>=0.27,<1",          # HTTP calls to Runta (also used by FastAPI's test client)
+    "anthropic>=1.0,<3",       # the single Claude call
+    "python-dotenv>=1.0,<2",   # loads keys from .env in live mode
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10"]
+
+# Tells pip which folder is the code (everything under tailor/).
+[tool.setuptools.packages.find]
+include = ["tailor*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

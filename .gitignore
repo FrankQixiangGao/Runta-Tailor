@@ -1,0 +1,19 @@
+# One ignore file for the whole project.
+
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+
+# Python: virtual environment and caches
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+
+# Page: installed packages, and the built page (made by `make build`)
+node_modules/
+public/
+
+# macOS
+.DS_Store

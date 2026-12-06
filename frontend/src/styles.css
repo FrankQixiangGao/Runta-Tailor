@@ -1,0 +1,236 @@
+/* A familiar chat layout (centered conversation, message box at the bottom) in
+   runta.com's look: black page, orange accent with a soft glow, dark rounded cards
+   with thin borders. Plain CSS, no framework.
+
+   Colour carries meaning, so the rules are strict:
+     green  = the saving Runta reported (one line only)
+     red    = over budget or an error
+     orange = brand accent: buttons, labels, links
+     white / grey = everything else, including all estimates */
+
+:root {
+  --bg: #000;
+  --card: #0b0b0b;
+  --bubble: #1c1c1c;
+  --border: #2a2a2a;
+  --text: #fff;
+  --soft: #d4d4d4;
+  --muted: #a3a3a3;
+  --accent: #f09a3e;
+  --accent-glow: rgba(240, 154, 62, 0.28);
+  --green: #3fd17a;
+  --red: #ff6b5e;
+  --column: 720px;
+}
+
+body {
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* ---------- Top bar ---------- */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 24px;
+}
+.brand { font-size: 1.2rem; font-weight: 700; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 14px 4px 4px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  font-size: 0.85rem;
+}
+.pill-tag {
+  background: var(--accent);
+  color: #000;
+  font-weight: 700;
+  font-size: 0.68rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+.banner {
+  max-width: var(--column);
+  box-sizing: border-box;
+  margin: 0 auto;
+  background: #ffd76a;
+  color: #000;
+  border-radius: 12px;
+  padding: 10px 16px;
+  font-weight: 700;
+}
+
+/* ---------- Conversation column ---------- */
+main {
+  max-width: var(--column);
+  margin: 0 auto;
+  /* Bottom padding keeps the last message clear of the fixed message box. */
+  padding: 24px 20px 240px;
+}
+.welcome { margin: 12vh 0 24px; }
+h1 {
+  font-size: 2.4rem;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  margin: 0 0 12px;
+}
+.lead { color: var(--soft); font-size: 1.1rem; margin: 0; }
+
+/* Assistant turns are plain text; user turns sit in a quiet bubble on the right. */
+.turn { margin: 20px 0; }
+.turn.assistant { color: var(--soft); }
+.turn.user {
+  width: fit-content;
+  max-width: 80%;
+  margin-left: auto;
+  background: var(--bubble);
+  color: var(--text);
+  padding: 10px 16px;
+  border-radius: 18px;
+  white-space: pre-wrap;
+}
+.turn.error {
+  color: var(--red);
+  font-weight: 600;
+  border: 1px solid var(--red);
+  border-radius: 12px;
+  padding: 10px 16px;
+}
+.turn.thinking { color: var(--muted); font-style: italic; }
+/* The page scrolls to this marker after each message. The margin stops the newest
+   message from ending up hidden behind the fixed message box. */
+.chat-end { scroll-margin-bottom: 200px; }
+
+/* ---------- Cards (plan, result, report) ---------- */
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 22px 26px;
+  margin: 20px 0;
+}
+.card.glow {
+  border-color: rgba(240, 154, 62, 0.55);
+  box-shadow: 0 0 60px var(--accent-glow);
+}
+h2 { font-size: 1.3rem; margin: 0 0 12px; }
+.label {
+  color: var(--accent);
+  font-size: 0.72rem;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  margin: 0 0 12px;
+}
+hr { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
+a { color: var(--accent); }
+dl { display: grid; grid-template-columns: 210px 1fr; gap: 8px 16px; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; }
+.savings {
+  font-size: 2.1rem;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--green);
+  margin: 0 0 6px;
+}
+.savings.neutral { color: var(--text); font-size: 1.25rem; }
+.muted { color: var(--muted); font-size: 0.9rem; }
+.warning { color: var(--red); font-weight: 700; }
+
+/* ---------- Buttons and inputs ---------- */
+button {
+  font: inherit;
+  font-weight: 700;
+  margin-top: 16px;
+  padding: 12px 22px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #000;
+  cursor: pointer;
+  box-shadow: 0 0 28px var(--accent-glow);
+}
+button:hover { filter: brightness(1.08); }
+button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+button:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+textarea::placeholder { color: #6b6b6b; }
+
+/* ---------- Message box, fixed at the bottom ---------- */
+.composer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 12px 20px 20px;
+  /* Fades the conversation out behind the box. */
+  background: linear-gradient(to bottom, transparent, var(--bg) 28px);
+}
+.examples, .composer-box { max-width: var(--column); margin: 0 auto; }
+.examples { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+/* Example tasks: quiet outline buttons, so Send stays the obvious one. */
+.chip {
+  margin: 0;
+  padding: 6px 14px;
+  font-weight: 500;
+  font-size: 0.9rem;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+.chip:hover { border-color: var(--accent); filter: none; }
+.composer-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  padding: 10px 10px 10px 18px;
+}
+.composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 40px var(--accent-glow); }
+.composer-box textarea {
+  border: 0;
+  background: transparent;
+  padding: 8px 0;
+  resize: none;
+  outline: none;
+}
+.send {
+  margin: 0;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  font-size: 1.2rem;
+  flex-shrink: 0;
+}
+
+[hidden] { display: none !important; }
+
+@media (max-width: 560px) {
+  h1 { font-size: 1.9rem; }
+  dl { grid-template-columns: 1fr; gap: 2px; }
+  dd { margin-bottom: 8px; }
+  .savings { font-size: 1.6rem; }
+  .pill { display: none; }
+}
