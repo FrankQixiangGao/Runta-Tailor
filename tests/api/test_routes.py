@@ -44,7 +44,7 @@ def test_status_then_chat_then_launch(client):
     response = client.post("/api/chat", json={"message": "Try a small scraping script 3 times a day. Budget $40 a month."})
     assert response.status_code == 200
     plan = response.json()["plan"]  # nothing is missing, so no follow-up question
-    assert plan["fields"] == {"task_size": "M", "usage": "test", "budget_usd": 40, "runs_per_day": 3, "runs_per_day_is_default": False, "task_kind": "scraping", "needs_state": False, "needs_state_is_assumed": False, "needs_credentials": False, "target_domains": []}
+    assert plan["fields"] == {"task_size": "M", "usage": "test", "budget_usd": 40, "runs_per_day": 3, "runs_per_day_is_default": False, "task_kind": "scraping", "needs_state": False, "needs_state_is_assumed": False, "needs_credentials": False, "target_domains": [], "quick_suspend": False}
     assert plan["memory_mib"] == 2048
 
     response = client.post("/api/launch", json={"fields": plan["fields"]})
@@ -58,27 +58,29 @@ def test_status_then_chat_then_launch(client):
     assert result["savings"]["percent"] == pytest.approx(14.78, abs=0.01)
 
 
-def test_chat_returns_tailors_suggestion_next_to_the_plan(client):
+def test_chat_returns_tailors_first_suggestion_next_to_the_plan(client):
     reply = client.post("/api/chat", json={"message": "Summarize my inbox 3 times a day. Budget $20."}).json()
     # 3 runs a day: more than 2, so the plan suspends instead of shutting down (spec defaults).
     assert reply["plan"]["fields"]["usage"] == "always_on"
-    titles = [change["title"] for change in reply["suggestion"]["changes"]]
-    # One cost rule, plus one safety rule (an inbox needs a login).
-    assert titles == ["Shut down after each run", "Keep its login or key in Runta secrets"]
+    assert reply["suggestion"]["change"]["title"] == "Suspend after 4 idle minutes"
 
 
-def test_plan_endpoint_recomputes_after_an_edit_and_creates_nothing(client):
-    edited = {**S_FIELDS, "runs_per_day": 2}
-    reply = client.post("/api/plan", json={"fields": edited}).json()
-    assert reply["plan"]["fields"]["runs_per_day"] == 2
-    assert reply["suggestion"] is None  # a test runtime already shuts down
+def test_plan_endpoint_brings_the_next_suggestion_and_creates_nothing(client):
+    fields = {**S_FIELDS, "usage": "always_on", "runs_per_day": 3, "task_kind": "reading"}
+    first = client.post("/api/plan", json={"fields": fields}).json()["suggestion"]
+    assert first["change"]["topic"] == "suspend"
 
-    # Taking the suggestion is just sending its fields: the launch rebuilds the same plan.
-    asked = client.post("/api/plan", json={"fields": {**S_FIELDS, "usage": "always_on"}}).json()
-    suggested_plan = asked["suggestion"]["plan"]
-    launched = client.post("/api/launch", json={"fields": suggested_plan["fields"]}).json()
-    assert launched["plan"] == suggested_plan
-    assert launched["result"]["applied_auto_shutdown_policy"]["mode"] == "enabled"
+    # Accept: send its fields and say the topic is answered. The next one comes.
+    second = client.post("/api/plan", json={"fields": first["plan"]["fields"], "answered": ["suspend"]}).json()
+    assert second["suggestion"]["change"]["topic"] == "runs"
+
+    # Keep mine: same fields, topic answered. It does not come back.
+    kept = client.post("/api/plan", json={"fields": fields, "answered": ["suspend", "runs"]}).json()
+    assert kept["suggestion"] is None
+
+    # The launch rebuilds the same plan from the fields alone.
+    launched = client.post("/api/launch", json={"fields": first["plan"]["fields"]}).json()
+    assert launched["plan"] == first["plan"]
 
 
 def say(client, message: str, state: dict | None = None) -> dict:
@@ -144,6 +146,8 @@ def test_rejects_bad_input(client):
     assert client.post("/api/plan", json={"fields": {**S_FIELDS, "runs_per_day": 0}}).status_code == 400
     assert client.post("/api/plan", json={"fields": {**S_FIELDS, "task_kind": "hacking"}}).status_code == 400
     assert client.post("/api/plan", json={"fields": {**S_FIELDS, "vcpus": 64}}).status_code == 400  # unknown key
+    assert client.post("/api/plan", json={"fields": S_FIELDS, "answered": ["anything"]}).status_code == 400
+    assert client.post("/api/plan", json={"fields": S_FIELDS, "answered": ["runs"] * 4}).status_code == 400
     assert client.post("/api/chat", content="x" * 20_000, headers={"Content-Type": "application/json"}).status_code == 413
 
 

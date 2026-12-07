@@ -18,7 +18,9 @@ from backend.planning.sizing import MAX_BUDGET_USD, MAX_DOMAINS, MAX_RUNS_PER_DA
 # Checks one domain name with exactly the rules TaskFields uses.
 DOMAIN = TypeAdapter(Domain)
 
-MODEL = "claude-haiku-5-5"
+# The only model Tailor calls, and only to read fields out of a message. Haiku is
+# enough for that and the cheapest. Can be changed with ANTHROPIC_MODEL (server.py).
+DEFAULT_MODEL = "claude-haiku-5-5"
 
 SYSTEM_PROMPT = """You read ONE chat message about an automated task. Reply with JSON only.
 
@@ -182,13 +184,14 @@ class ClaudeExtractor:
     `pending` is the slot the chat just asked about, if any (see conversation.py).
     """
 
-    def __init__(self, client: anthropic.Anthropic):
+    def __init__(self, client: anthropic.Anthropic, model: str = DEFAULT_MODEL):
         self._client = client
+        self._model = model
 
     def __call__(self, message: str, pending: Slot | None) -> MessageFields:
         try:
             response = self._client.messages.create(
-                model=MODEL,
+                model=self._model,
                 max_tokens=2000,
                 # A simple classification: low effort keeps it fast and cheap.
                 output_config={"effort": "low", "format": {"type": "json_schema", "schema": OUTPUT_SCHEMA}},

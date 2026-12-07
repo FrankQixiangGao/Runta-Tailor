@@ -40,20 +40,30 @@ MIN_DISK_GIB = 32
 MAX_DISK_GIB = 256
 
 # ---------------------------------------------------------------------------
-# Which resources are billed in which state. ASSUMPTIONS, NOT VERIFIED.
+# Which resources are billed in which state. AN ASSUMPTION, NOT CONFIRMED.
 # ---------------------------------------------------------------------------
 
 # For each state, the set of resources that cost money while a runtime is in it.
 # - running: all three. These are the three metrics in the billing breakdown.
-# - suspended: memory + disk. Borrowed from one observation that a *paused* runtime
-#   "still bills memory and disk". Suspended may not bill the same way; not measured.
-# - off (shut down): disk only. Assumes the disk is kept and billed. Not measured.
-# Unverified; a question for Runta. The UI and README tell the user so.
+# - suspended and off (shut down): nothing.
+#   Source: Runta's own billing (GET .../billing/usage, read 2026-12-05, docs/api-spike.md)
+#   for one runtime (4 vCPU, 1 GiB, 48 GiB) that ran part of the time and was paused the
+#   rest. Over the 7-day window it was billed 374.22 vCPU-hours (= 93.6 h at 4 vCPU),
+#   93.63 GiB-hours of memory (= 93.6 h at 1 GiB) and 4494.75 GiB-hours of disk (= 93.6 h
+#   at 48 GiB): memory and disk were billed for exactly the hours it ran. Dec 4 shows the
+#   same (about 17 h each, not 24). Dec 5 (0 while paused) covers only 3 h and billing lags,
+#   so it is weak evidence. So a paused runtime seems to cost nothing; we assume suspended
+#   and shut-down runtimes behave the same. NOT CONFIRMED by Runta; the UI says so.
+# (An earlier version assumed suspended = memory + disk and off = disk; the billing
+# data above contradicts that.)
 ASSUMED_BILLING = {
     "running": {"vcpu", "memory", "disk"},
-    "suspended": {"memory", "disk"},
-    "off": {"disk"},
+    "suspended": set(),
+    "off": set(),
 }
+
+# Shown on the page next to the estimate.
+IDLE_BILLING_SOURCE = "based on Runta's daily billing, Dec 3-5; not confirmed by Runta"
 
 
 @dataclass(frozen=True)

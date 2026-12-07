@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 
 from backend.api.routes import PUBLIC_DIR, AppConfig, create_app
 from backend.mock import MOCK_TIMING, MockRunta, mock_extract
-from backend.planning.extract import ClaudeExtractor, make_claude_client
+from backend.planning.extract import DEFAULT_MODEL, ClaudeExtractor, make_claude_client
 from backend.runta.client import RuntaClient
 from backend.runta.flow import LIVE_TIMING
 
@@ -35,6 +35,8 @@ class Settings:
     port: int
     runta_api_key: str | None
     anthropic_api_key: str | None
+    # The model that reads the chat (extraction only). Haiku unless ANTHROPIC_MODEL says otherwise.
+    anthropic_model: str
     runta_base_url: str
     runta_dashboard_url: str
 
@@ -50,6 +52,7 @@ def read_settings() -> Settings:
         port=int(os.environ.get("PORT", "5178")),
         runta_api_key=os.environ.get("RUNTA_API_KEY"),
         anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY"),
+        anthropic_model=os.environ.get("ANTHROPIC_MODEL") or DEFAULT_MODEL,
         runta_base_url=os.environ.get("RUNTA_BASE_URL", "https://api.runta.com"),
         runta_dashboard_url=os.environ.get("RUNTA_DASHBOARD_URL", "https://dashboard.runta.com"),
     )
@@ -66,7 +69,7 @@ def live_config(settings: Settings) -> AppConfig:
     return AppConfig(
         mock_mode=False,
         create_runta=lambda: runta,
-        extract=ClaudeExtractor(make_claude_client(settings.anthropic_api_key)),
+        extract=ClaudeExtractor(make_claude_client(settings.anthropic_api_key), settings.anthropic_model),
         timing=LIVE_TIMING,
         dashboard_url=settings.runta_dashboard_url,
     )

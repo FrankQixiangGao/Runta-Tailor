@@ -16,23 +16,31 @@ interface Props {
   status: Status;
   /** The id of the one plan that may be changed and launched right now, if any. */
   launchablePlanId: number | null;
-  onChangeFields: (planId: number, fields: TaskFields, fieldsBeforeSuggestion: TaskFields | null) => void;
-  onKeepMine: (planId: number, keptMine: boolean) => void;
+  onChangeFields: (planId: number, fields: TaskFields) => void;
+  onAnswer: (planId: number, accepted: boolean) => void;
   onLaunch: (plan: Plan) => void;
   onShare: (plan: Plan, result: LaunchResult) => void;
+  onBackToDashboard: () => void;
 }
 
 export function MessageList(props: Props) {
   const { messages, busyText, status, launchablePlanId } = props;
   // Keep the newest message in view, as chat apps do. Only when a message is added
   // or the "working" line changes: editing a plan card must not move the page.
+  // A new card (plan, result, report) is tall, so show its top, where the price is;
+  // anything else, show the end of the chat.
+  const list = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    end.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const newestKind = messages[messages.length - 1]?.kind;
+    const newestIsCard = newestKind === "plan" || newestKind === "result" || newestKind === "report";
+    const cards = list.current?.querySelectorAll(".card");
+    const target = newestIsCard && !busyText && cards?.length ? cards[cards.length - 1] : end.current;
+    target?.scrollIntoView({ behavior: "smooth", block: newestIsCard && !busyText ? "start" : "end" });
   }, [messages.length, busyText]);
 
   return (
-    <div aria-live="polite">
+    <div aria-live="polite" ref={list}>
       {messages.map((message) => {
         switch (message.kind) {
           case "plan":
@@ -42,13 +50,13 @@ export function MessageList(props: Props) {
                 fields={message.fields}
                 plan={message.plan}
                 suggestion={message.suggestion}
-                keptMine={message.keptMine}
-                fieldsBeforeSuggestion={message.fieldsBeforeSuggestion}
+                answered={message.answered}
                 pricesAsOf={status.prices_as_of}
+                idleBillingNote={status.idle_billing_note}
                 editable={message.id === launchablePlanId}
                 updating={message.updating}
-                onChangeFields={(fields, before) => props.onChangeFields(message.id, fields, before)}
-                onKeepMine={(keptMine) => props.onKeepMine(message.id, keptMine)}
+                onChangeFields={(fields) => props.onChangeFields(message.id, fields)}
+                onAnswer={(accepted) => props.onAnswer(message.id, accepted)}
                 onLaunch={() => props.onLaunch(message.plan)}
               />
             );
@@ -60,6 +68,7 @@ export function MessageList(props: Props) {
                 result={message.result}
                 status={status}
                 onShare={() => props.onShare(message.plan, message.result)}
+                onBackToDashboard={props.onBackToDashboard}
               />
             );
           case "report":

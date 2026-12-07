@@ -21,6 +21,10 @@
   --accent-glow: rgba(232, 146, 57, 0.28);
   /* The dashboard's monospace look, for the wordmark and its buttons. */
   --mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* The mock dashboard's surfaces, sampled from the Runta dashboard (2026-12-06). */
+  --dash-bg: #0b0c0f;
+  --dash-panel: #0f1013;
+  --dash-border: #23252b;
   --green: #3fd17a;
   --red: #ff6b5e;
   --column: 720px;
@@ -68,23 +72,24 @@ body {
   padding: 4px 10px;
   border-radius: 999px;
 }
-/* "Exit to dashboard", pushed to the right end of the top bar. A square-cornered
-   solid orange button like the dashboard's "+ New runtime". */
-.exit {
-  margin-left: auto;
-  white-space: nowrap; /* stays on one line on a narrow window */
-  flex-shrink: 0;
+/* A square-cornered, solid orange, monospace button, like the Runta dashboard's
+   "+ New runtime". Used for "+ New runtime" and "Exit to dashboard". */
+.square {
+  margin: 0;
   padding: 8px 16px;
+  border: 0;
   border-radius: 4px;
   background: var(--accent);
+  box-shadow: none;
   color: #0b0c0f;
   font-family: var(--mono);
   font-size: 0.85rem;
   font-weight: 500;
-  text-decoration: none;
+  white-space: nowrap; /* stays on one line on a narrow window */
 }
-.exit:hover { filter: brightness(1.08); }
-.exit:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.square:hover { filter: brightness(1.08); }
+/* "Exit to dashboard", pushed to the right end of the top bar. */
+.exit { margin-left: auto; flex-shrink: 0; }
 .banner {
   max-width: var(--column);
   box-sizing: border-box;
@@ -142,6 +147,8 @@ h1 {
 .chat-end { scroll-margin-bottom: 200px; }
 
 /* ---------- Cards (plan, result, report) ---------- */
+/* The chat scrolls a new card's top into view; leave a little room above it. */
+.card { scroll-margin-top: 24px; }
 .card {
   background: var(--card);
   border: 1px solid var(--border);
@@ -184,19 +191,41 @@ dd { margin: 0; }
 }
 .savings.neutral { color: var(--text); font-size: 1.25rem; }
 .muted { color: var(--muted); font-size: 0.9rem; }
-/* The always-on vs tailored line on the plan card. Neutral colour: both are estimates. */
-.compare { font-size: 1.25rem; font-weight: 700; margin: 0 0 4px; }
-/* Tailor's suggestion: a framed box inside the plan card. Neutral text colours:
-   every dollar figure in it is an estimate, not a saving Runta reported. */
+/* ---------- Plan card: read top down in a glance ---------- */
+/* The monthly cost, the biggest thing on the card. Neutral colour: it is an estimate. */
+.price { font-size: 2.2rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.15; margin: 0 0 6px; }
+.price-tag {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.saving { color: var(--soft); margin: 0 0 14px; }
+.saving .over { color: var(--red); font-weight: 700; }
+.assumption { color: var(--muted); font-size: 0.8rem; margin: -8px 0 14px; }
+/* Tailor's suggestion: a framed box inside the plan card. */
 .suggestion {
   border: 1px solid rgba(232, 146, 57, 0.45);
   border-radius: 14px;
   padding: 14px 18px;
-  margin: 16px 0;
+  margin: 0 0 16px;
 }
 .suggestion p { margin: 0 0 6px; }
-.suggestion ul { margin: 8px 0 0; padding-left: 20px; color: var(--soft); }
-.suggestion li { margin-bottom: 4px; }
+.suggestion-head { font-size: 1.1rem; font-weight: 700; }
+.suggestion-why { color: var(--soft); }
+.suggestion button { margin-top: 6px; }
+.fields { grid-template-columns: 140px 1fr; align-items: center; }
+.fitted { margin: 18px 0 0; }
+.details { margin-top: 16px; color: var(--muted); font-size: 0.88rem; }
+.details summary { cursor: pointer; }
+.details dl { grid-template-columns: 130px 1fr; margin: 10px 0; }
+.details ul { padding-left: 18px; }
 .choices { display: flex; flex-wrap: wrap; gap: 10px; }
 /* A short highlight on a number that just changed. */
 .flash { animation: flash 0.9s ease-out; }
@@ -257,6 +286,7 @@ button.link {
   font-weight: 400;
   text-decoration: underline;
 }
+button.link:hover { filter: brightness(1.15); }
 /* The settings on the plan card. */
 select,
 input[type="number"] {
@@ -364,3 +394,88 @@ input[aria-invalid="true"] { border-color: var(--red); }
     display: none;
   }
 }
+
+/* ---------- Mock dashboard (a stand-in for the Runta dashboard) ---------- */
+.dashboard {
+  display: flex;
+  min-height: 100vh;
+  background: var(--dash-bg);
+  font-family: var(--mono);
+}
+.dash-sidebar {
+  width: 220px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 10px;
+  border-right: 1px solid var(--dash-border);
+}
+.dash-sidebar .wordmark { display: block; font-size: 1.2rem; font-weight: 700; padding: 0 10px 22px; }
+.dash-nav { list-style: none; margin: 0; padding: 0; }
+.dash-nav li { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 6px; color: var(--soft); font-size: 0.9rem; }
+.dash-nav li.active { background: var(--dash-panel); color: var(--text); }
+.dash-nav li.active .dash-icon { stroke: var(--accent); }
+.dash-nav li.inert { color: var(--muted); cursor: default; }
+.dash-icon { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+/* The account box sits at the bottom of the menu. */
+.dash-account {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--dash-panel);
+  font-size: 0.85rem;
+}
+.dash-account span { color: var(--muted); font-size: 0.78rem; }
+/* margin 0: the page-wide `main` rule centres it, which would pull it away from the menu. */
+.dash-main { flex: 1; margin: 0; padding: 28px 40px; max-width: 1000px; }
+/* Read by screen readers, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.dash-mock-label {
+  display: inline-block;
+  margin: 0 0 22px;
+  padding: 4px 10px;
+  border: 1px dashed var(--accent);
+  border-radius: 4px;
+  color: var(--accent);
+  font-size: 0.78rem;
+}
+.dash-header { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 22px; }
+.dash-header h1 { font-size: 1.2rem; margin: 0 0 4px; letter-spacing: 0; }
+.dash-header p { margin: 0; color: var(--muted); font-size: 0.85rem; }
+.dash-new { margin-left: auto; }
+/* Four cards in a row on a wide screen, fewer per row as it narrows. */
+.dash-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 18px; padding: 0; list-style: none; }
+.dash-stat { background: var(--dash-panel); border: 1px solid var(--dash-border); border-radius: 6px; padding: 14px 16px; }
+.dash-stat p { margin: 0; }
+.dash-stat-label { color: var(--muted); font-size: 0.85rem; }
+.dash-stat .dash-stat-value { font-size: 1.5rem; font-weight: 700; margin: 6px 0; }
+.dash-stat-value span { color: var(--muted); font-size: 0.9rem; font-weight: 400; }
+.dash-stat-note { color: var(--muted); font-size: 0.75rem; }
+/* The empty list: the way into Tailor for a new user. */
+.dash-empty {
+  background: var(--dash-panel);
+  border: 1px dashed var(--dash-border);
+  border-radius: 6px;
+  padding: 48px 24px;
+  text-align: center;
+}
+.dash-empty p { margin: 0 0 10px; color: var(--soft); }
+.dash-empty button.link { font-family: var(--mono); font-size: 1rem; }
+@media (max-width: 720px) {
+  /* A phone: the menu goes above the page instead of beside it. */
+  .dashboard { flex-direction: column; }
+  .dash-sidebar { width: auto; border-right: 0; border-bottom: 1px solid var(--dash-border); }
+  .dash-main { padding: 20px; }
+}
+.dash-table { width: 100%; border-collapse: collapse; background: var(--dash-panel); border: 1px solid var(--dash-border); font-size: 0.88rem; }
+.dash-table th { text-align: left; font-weight: 400; color: var(--muted); padding: 12px 16px; border-bottom: 1px solid var(--dash-border); }
+.dash-table td { padding: 14px 16px; }

@@ -114,13 +114,15 @@ def test_key_question_is_asked_only_when_unknown_and_only_after_the_three_slots(
     assert turn.text.endswith("Does your agent need to remember anything between runs (files, a login session, a cache)?")
 
 
-def test_key_question_yes_keeps_state_no_shuts_down():
+def test_key_question_yes_keeps_the_usual_suspend_no_suspends_sooner():
     _, yes = chat("Monitor my website uptime", "once a day", "$20", "yes")
     assert yes.fields.needs_state is True and yes.fields.usage == "always_on"
     assert yes.text.startswith("Got it: it keeps state between runs.")
 
     _, no = chat("Monitor my website uptime", "once a day", "$20", "no")
-    assert no.fields.needs_state is False and no.fields.usage == "shut_down_after_run"
+    assert no.fields.needs_state is False
+    assert (no.fields.usage, no.fields.quick_suspend) == ("always_on", True)
+    assert (yes.fields.usage, yes.fields.quick_suspend) == ("always_on", False)
 
 
 def test_key_question_unclear_answer_assumes_no_and_says_so():
@@ -139,13 +141,13 @@ def test_a_first_message_with_everything_skips_the_key_question_too():
 # --- Defaults for the plan --------------------------------------------------
 
 
-def test_defaults_few_runs_and_nothing_to_keep_shut_down_more_runs_suspend():
+def test_defaults_never_shut_down_few_runs_suspend_sooner():
     _, few = chat("Scrape prices from shop.example.com twice a day, budget $40")
-    assert few.fields.usage == "shut_down_after_run"
+    assert (few.fields.usage, few.fields.quick_suspend) == ("always_on", True)
     assert few.fields.target_domains == ["shop.example.com"]
 
     _, many = chat("Run a small scraping script 3 times a day, budget $40")
-    assert many.fields.usage == "always_on"  # Tailor's rule 1 then suggests shutting down
+    assert (many.fields.usage, many.fields.quick_suspend) == ("always_on", False)  # rule 1 then suggests 4 min
 
     _, trial = chat("Try a small scraping script 3 times a day, budget $40")
     assert trial.fields.usage == "test"

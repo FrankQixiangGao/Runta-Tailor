@@ -110,3 +110,12 @@ def test_state_and_credentials_pass_through_and_may_be_unknown():
 def test_an_overlong_domain_is_dropped_not_fatal():
     found = fields_from_model_json(answer(target_domains=["a" * 120 + ".com", "ok.example.com"]))
     assert found.target_domains == ["ok.example.com"]
+
+
+def test_the_model_can_be_changed_but_defaults_to_haiku():
+    fake = FakeClaude("end_turn", answer())
+    ClaudeExtractor(fake)("Summarize my inbox", None)
+    assert fake.request["model"] == "claude-haiku-5-5"
+
+    ClaudeExtractor(fake, "claude-sonnet-5-5")("Summarize my inbox", None)
+    assert fake.request["model"] == "claude-sonnet-5-5"

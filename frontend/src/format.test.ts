@@ -2,23 +2,22 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  askedForText,
-  budgetShareText,
+  budgetFitText,
   buildReport,
   describeShutdown,
   describeSuspend,
   lifetimeLabel,
-  noSuspendText,
+  lifetimeOf,
   overBudgetText,
   runsLabel,
   runsPerDayText,
   sizeLabel,
-  suggestedText,
+  savingText,
 } from "./format";
 import type { LaunchResult, Plan } from "./types";
 
 const plan: Plan = {
-  fields: { task_size: "M", usage: "test", budget_usd: 40, runs_per_day: 3, runs_per_day_is_default: false, task_kind: "other", needs_state: false, needs_state_is_assumed: false, needs_credentials: false, target_domains: [] },
+  fields: { task_size: "M", usage: "test", budget_usd: 40, runs_per_day: 3, runs_per_day_is_default: false, task_kind: "other", needs_state: false, needs_state_is_assumed: false, quick_suspend: false, needs_credentials: false, target_domains: [] },
   vcpus: 2,
   memory_mib: 2048,
   disk_gib: 32,
@@ -52,41 +51,31 @@ describe("wording", () => {
     expect(sizeLabel(plan)).toBe("Medium (~10 min per run, assumed)");
     expect(lifetimeLabel(plan.fields)).toBe("For trying it out: the same settings as Shut down after each run");
     expect(lifetimeLabel({ ...plan.fields, usage: "always_on" })).toBe(
-      "Never shuts down, suspends when idle (wake-up not verified)",
+      "Never shuts down, suspends after 15 idle minutes (wake-up not verified)",
     );
     expect(lifetimeLabel({ ...plan.fields, usage: "shut_down_after_run" })).toContain("(not verified)");
+    // Always-on comes in two kinds; the lifetime menu tells them apart.
+    expect(lifetimeOf({ ...plan.fields, usage: "always_on", quick_suspend: true }).name).toBe("Always-on, suspend after 4 idle min");
+    expect(lifetimeOf({ ...plan.fields, usage: "always_on", quick_suspend: false }).name).toBe("Always-on, suspend after 15 idle min");
+    // A stale flag on another lifetime does not change which lifetime it is.
+    expect(lifetimeOf({ ...plan.fields, usage: "test", quick_suspend: true }).key).toBe("test");
   });
 
-  it("words both sides of Tailor's suggestion", () => {
-    expect(askedForText({ ...plan.fields, usage: "always_on" })).toBe("always-on, 3 runs a day");
+  it("says what the plan saves against leaving the same size on 24/7, only when it saves", () => {
     expect(runsPerDayText(1)).toBe("1 run a day");
     expect(runsPerDayText(1 / 7)).toBe("0.14 runs a day");
-    const changes = [
-      { title: "Shut down after each run", why: "…", applied: true },
-      { title: "1 run a day", why: "…", applied: true },
-      { title: "Network access only to the sites it scrapes", why: "…", applied: false },
-    ];
-    // Advice that is not applied is not part of the suggested plan.
-    expect(suggestedText(changes)).toBe("shut down after each run, 1 run a day");
-  });
-
-  it("gives the no-auto-suspend cost for comparison, only when the plan is cheaper", () => {
-    expect(noSuspendText(plan.estimate)).toBe(
-      "With no auto-suspend, the same size would cost ≈ $98.41 / month, however often it runs.",
-    );
-    expect(noSuspendText({ ...plan.estimate, cost_per_month_usd: 98.41 })).toBeNull();
-    expect(noSuspendText({ ...plan.estimate, cost_per_month_usd: 98.409 })).toBeNull(); // same after rounding
+    expect(savingText(plan.estimate)).toBe("instead of $98.41 left on 24/7 · 93% less");
+    expect(savingText({ ...plan.estimate, cost_per_month_usd: 98.41 })).toBeNull();
+    expect(savingText({ ...plan.estimate, cost_per_month_usd: 98.0 })).toBeNull(); // under 1%: not worth saying
     // An older backend that is still running sends no such figure: no crash, no line.
     const fromOldBackend = { ...plan.estimate, always_on_cost_per_month_usd: undefined } as unknown as Plan["estimate"];
-    expect(noSuspendText(fromOldBackend)).toBeNull();
+    expect(savingText(fromOldBackend)).toBeNull();
   });
 
-  it("gives the share of the budget, but not without a budget or when over it", () => {
-    expect(budgetShareText(plan.estimate)).toBe("about 16% of your $40.00 budget");
-    expect(budgetShareText({ ...plan.estimate, budget_usd: 5000 })).toBe("less than 1% of your $5000.00 budget");
-    expect(budgetShareText({ ...plan.estimate, budget_usd: null })).toBeNull();
-    expect(budgetShareText({ ...plan.estimate, budget_usd: 0 })).toBeNull();
-    expect(budgetShareText({ ...plan.estimate, budget_usd: 5, over_budget: true })).toBeNull();
+  it("says whether the plan fits the budget", () => {
+    expect(budgetFitText(plan.estimate)).toBe("fits your $40.00 budget");
+    expect(budgetFitText({ ...plan.estimate, budget_usd: 5, over_budget: true })).toBe("over your $5.00 budget");
+    expect(budgetFitText({ ...plan.estimate, budget_usd: null })).toBeNull();
   });
 
   it("warns only when over budget", () => {

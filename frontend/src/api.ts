@@ -1,7 +1,7 @@
 // Calls to our own local backend. Same origin only: the page never talks to
 // Runta or Anthropic directly and never sees an API key.
 
-import type { ChatReply, ChatState, LaunchResult, Plan, PlanReply, Status, TaskFields } from "./types";
+import type { ChatReply, ChatState, LaunchResult, Plan, PlanReply, Status, TaskFields, Topic } from "./types";
 
 export const OUTDATED_SERVER =
   "The server running now is older than this page. Stop it, start it again (for example `make mock`), and reload the page.";
@@ -32,9 +32,12 @@ export function sendChat(message: string, state: ChatState): Promise<ChatReply> 
   return request("/api/chat", { message, state });
 }
 
-/** Recomputes the plan and Tailor's suggestion after an edit on the plan card. Creates nothing. */
-export function getPlan(fields: TaskFields): Promise<PlanReply> {
-  return request("/api/plan", { fields });
+/**
+ * Recomputes the plan, and Tailor's next suggestion, after an edit on the plan card or
+ * an answer to a suggestion. `answered` are the topics already answered. Creates nothing.
+ */
+export function getPlan(fields: TaskFields, answered: Topic[]): Promise<PlanReply> {
+  return request("/api/plan", { fields, answered });
 }
 
 /**

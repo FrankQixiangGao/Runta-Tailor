@@ -40,7 +40,7 @@ class TaskFields(BaseModel):
     # - always_on: never shuts down, suspends when idle.
     # - shut_down_after_run: shuts down after each run.
     # - test: a trial. Same policies as shut_down_after_run, labelled differently.
-    # The chat picks one by fixed rules (conversation.py, pick_usage); the user can change it.
+    # The chat picks one by fixed rules (conversation.py, pick_lifetime); the user can change it.
     usage: Literal["always_on", "shut_down_after_run", "test"]
     # Monthly budget in USD, or None when the user gave none.
     budget_usd: float | None = Field(default=None, ge=0, le=MAX_BUDGET_USD)
@@ -54,6 +54,8 @@ class TaskFields(BaseModel):
     needs_state: bool = False
     # True when nobody said, and the chat assumed it needs nothing kept. Shown on the plan.
     needs_state_is_assumed: bool = False
+    # Always-on only: suspend after 4 idle minutes instead of 15 (Tailor's rule 1).
+    quick_suspend: bool = False
     # Whether it needs a login, an API key or private repo access. Used by suggest.py.
     needs_credentials: bool = False
     # The websites it works with, when the user named them. Used by suggest.py.
@@ -92,7 +94,10 @@ SIZE_RULES = {
 }
 
 # Idle seconds before suspend. 240 s was seen working in a manual API test on 2026-12-05.
-TEST_SUSPEND_AFTER_SECS = 240
+# Quick: for trials, runtimes that shut down after each run, and always-on runtimes that
+# took Tailor's "suspend after 4 idle minutes". Default always-on: 15 minutes, so a
+# runtime someone is still using does not suspend under them.
+QUICK_SUSPEND_AFTER_SECS = 240
 ALWAYS_ON_SUSPEND_AFTER_SECS = 900
 
 # Auto-shutdown is a HARD cutoff: Runta shuts the runtime down this long after it
@@ -101,22 +106,25 @@ ALWAYS_ON_SUSPEND_AFTER_SECS = 900
 TEST_SHUTDOWN_BUFFER_MINUTES = 30
 
 
-def policies_for(usage: str, run_minutes: int) -> tuple[dict, dict]:
+def policies_for(usage: str, run_minutes: int, quick_suspend: bool = False) -> tuple[dict, dict]:
     """Returns (idle_policy, auto_shutdown_policy) in the shape the Runta API takes.
 
-    - test and shut_down_after_run: suspend quickly, and shut down after one run
-      plus the buffer, so the runtime does not cost money between runs.
-    - always_on: suspend when idle, never shut down.
+    - test and shut_down_after_run: suspend quickly (4 idle minutes), and shut down
+      after one run plus the buffer, a hard stop for a run that never ends. Idle time
+      is counted as free (pricing.ASSUMED_BILLING), so the saving is the quicker suspend.
+    - always_on: suspend when idle (after 15 minutes, or 4 with quick_suspend), never
+      shut down.
     UNVERIFIED (a question for Runta): whether a suspended runtime wakes up when
     a new run is posted, and whether a shut-down one restarts by itself.
     """
     if usage == "always_on":
+        suspend_after = QUICK_SUSPEND_AFTER_SECS if quick_suspend else ALWAYS_ON_SUSPEND_AFTER_SECS
         return (
-            {"mode": "suspend_and_wakeup", "suspend_after_secs": ALWAYS_ON_SUSPEND_AFTER_SECS},
+            {"mode": "suspend_and_wakeup", "suspend_after_secs": suspend_after},
             {"mode": "disabled"},
         )
     return (
-        {"mode": "suspend_and_wakeup", "suspend_after_secs": TEST_SUSPEND_AFTER_SECS},
+        {"mode": "suspend_and_wakeup", "suspend_after_secs": QUICK_SUSPEND_AFTER_SECS},
         {"mode": "enabled", "after_seconds": (run_minutes + TEST_SHUTDOWN_BUFFER_MINUTES) * 60},
     )
 
@@ -153,7 +161,7 @@ def build_plan(fields: TaskFields) -> Plan:
     """Turns the task fields into the full plan. Pure: no network, no clock."""
     size = SIZE_RULES[fields.task_size]
     run_minutes = size["run_minutes"]
-    idle_policy, auto_shutdown_policy = policies_for(fields.usage, run_minutes)
+    idle_policy, auto_shutdown_policy = policies_for(fields.usage, run_minutes, fields.quick_suspend)
     idle_minutes = idle_policy["suspend_after_secs"] / 60
 
     # Each run keeps the runtime up for the run itself plus the idle wait before
@@ -166,6 +174,8 @@ def build_plan(fields: TaskFields) -> Plan:
     # What happens the rest of the day:
     # - always_on: suspended all the time it is not running.
     # - otherwise: after each run it stays suspended until the shutdown cutoff, then it is off.
+    # With idle time counted as free, suspended and off cost the same (nothing); the split
+    # is kept so a different billing assumption only needs pricing.ASSUMED_BILLING changed.
     suspended_hours = pricing.HOURS_PER_DAY - running_hours
     if auto_shutdown_policy["mode"] == "enabled":
         cutoff_minutes = auto_shutdown_policy["after_seconds"] / 60

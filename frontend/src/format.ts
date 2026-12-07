@@ -1,7 +1,7 @@
 // Turning numbers and policies into the words shown on screen and in the report.
 // Pure functions: no React, no network. Tested in format.test.ts.
 
-import type { Change, CostEstimate, IdlePolicy, LaunchResult, Plan, ShutdownPolicy, TaskFields, Usage } from "./types";
+import type { CostEstimate, IdlePolicy, LaunchResult, Plan, ShutdownPolicy, TaskFields, Usage } from "./types";
 
 export function dollars(amount: number): string {
   return "$" + amount.toFixed(2);
@@ -21,11 +21,22 @@ export function describeShutdown(policy: ShutdownPolicy): string {
 export const SIZE_NAMES = { S: "Small", M: "Medium", L: "Large" };
 
 /** The name of each lifetime, as shown in the Lifetime menu. */
-export const USAGE_NAMES: Record<Usage, string> = {
-  always_on: "Always-on",
-  shut_down_after_run: "Shut down after each run",
-  test: "Trial",
-};
+/**
+ * The lifetimes the user can pick on the plan card. Always-on comes in two kinds,
+ * which differ only in how long it waits idle before it suspends.
+ */
+export const LIFETIMES = [
+  { key: "always_on_quick", name: "Always-on, suspend after 4 idle min", usage: "always_on", quickSuspend: true },
+  { key: "always_on", name: "Always-on, suspend after 15 idle min", usage: "always_on", quickSuspend: false },
+  { key: "shut_down_after_run", name: "Shut down after each run", usage: "shut_down_after_run", quickSuspend: false },
+  { key: "test", name: "Trial", usage: "test", quickSuspend: false },
+] as const satisfies readonly { key: string; name: string; usage: Usage; quickSuspend: boolean }[];
+
+/** Which of LIFETIMES these fields are. */
+export function lifetimeOf(fields: TaskFields) {
+  const quick = fields.usage === "always_on" && fields.quick_suspend;
+  return LIFETIMES.find((lifetime) => lifetime.usage === fields.usage && lifetime.quickSuspend === quick) ?? LIFETIMES[1];
+}
 
 /** "Medium (~10 min per run, assumed)" instead of a bare "M". */
 export function sizeLabel(plan: Plan): string {
@@ -36,7 +47,7 @@ export function sizeLabel(plan: Plan): string {
 export function lifetimeLabel(fields: TaskFields): string {
   switch (fields.usage) {
     case "always_on":
-      return "Never shuts down, suspends when idle (wake-up not verified)";
+      return `Never shuts down, suspends after ${fields.quick_suspend ? 4 : 15} idle minutes (wake-up not verified)`;
     case "shut_down_after_run":
       return "Suspends when idle, then shuts down; assumed to start again for the next run (not verified)";
     case "test":
@@ -50,43 +61,26 @@ export function runsPerDayText(runs: number): string {
   return `${count} run${runs === 1 ? "" : "s"} a day`;
 }
 
-/** The "You asked for" side of Tailor's suggestion: "always-on, 3 runs a day". */
-export function askedForText(fields: TaskFields): string {
-  return `${USAGE_NAMES[fields.usage].toLowerCase()}, ${runsPerDayText(fields.runs_per_day)}`;
-}
-
-/** The "Tailor suggests" side: the applied changes, e.g. "shut down after each run, 1 run a day". */
-export function suggestedText(changes: Change[]): string {
-  return changes
-    .filter((change) => change.applied)
-    .map((change) => change.title.charAt(0).toLowerCase() + change.title.slice(1))
-    .join(", ");
-}
-
 /**
- * "With no auto-suspend, the same size would cost ≈ $98.41 / month.", or null when
- * that is not more than the plan (a task that runs all day cannot be suspended).
- * It does not depend on runs per day: with no auto-suspend the runtime is on all day.
+ * The saving under the big price: "instead of $98.41 left on 24/7 · 93% less".
+ * "Left on 24/7" is the same size with no auto-suspend, what a fresh agent does by
+ * default. Null when the plan is not cheaper (a task that runs all day).
  */
-export function noSuspendText(estimate: CostEstimate): string | null {
+export function savingText(estimate: CostEstimate): string | null {
   // A backend started before this field existed does not send it. Without this
   // check the page would crash (blank screen) as soon as a plan arrived.
   if (typeof estimate.always_on_cost_per_month_usd !== "number") return null;
-  const noSuspend = dollars(estimate.always_on_cost_per_month_usd);
-  // Also null when they differ by less than a cent: "$98.41 vs $98.41" says nothing.
-  if (estimate.cost_per_month_usd >= estimate.always_on_cost_per_month_usd || noSuspend === dollars(estimate.cost_per_month_usd)) {
-    return null;
-  }
-  return `With no auto-suspend, the same size would cost ≈ ${noSuspend} / month, however often it runs.`;
+  const leftOn = estimate.always_on_cost_per_month_usd;
+  const percentLess = Math.round((1 - estimate.cost_per_month_usd / leftOn) * 100);
+  // Not when it saves nothing visible: "93% less" is the point, "0% less" is noise.
+  if (estimate.cost_per_month_usd >= leftOn || percentLess < 1) return null;
+  return `instead of ${dollars(leftOn)} left on 24/7 · ${percentLess}% less`;
 }
 
-/** "about 16% of your $40.00 budget", or null with no budget or when over it (the warning says that). */
-export function budgetShareText(estimate: CostEstimate): string | null {
-  if (estimate.budget_usd === null || estimate.budget_usd <= 0 || estimate.over_budget) return null;
-  const percent = Math.round((estimate.cost_per_month_usd / estimate.budget_usd) * 100);
-  // Never print "0%": a tiny share is shown as "less than 1%".
-  const share = percent < 1 ? "less than 1%" : `about ${percent}%`;
-  return `${share} of your ${dollars(estimate.budget_usd)} budget`;
+/** "fits your $10.00 budget" or "over your $10.00 budget", or null with no budget. */
+export function budgetFitText(estimate: CostEstimate): string | null {
+  if (estimate.budget_usd === null) return null;
+  return `${estimate.over_budget ? "over" : "fits"} your ${dollars(estimate.budget_usd)} budget`;
 }
 
 /** Be clear when the frequency was our assumption, not something the user said. */
@@ -137,7 +131,7 @@ export function buildReport(plan: Plan, result: LaunchResult, pricesAsOf: string
     "Runta Tailor: agent setup summary",
     "",
     `1. Token savings: ${savings}.`,
-    `2. Monthly cost: about ${dollars(estimate.cost_per_month_usd)} at ${runsLabel(fields)} run(s) per day ${estimateLabel(pricesAsOf)}. Runtime only; model fees not included. Billing while suspended or shut down is assumed, not verified.`,
+    `2. Monthly cost: about ${dollars(estimate.cost_per_month_usd)} at ${runsLabel(fields)} run(s) per day ${estimateLabel(pricesAsOf)}. Runtime only; model fees not included. Idle time (suspended or shut down) is counted as free: from Runta's daily billing, not confirmed by Runta.`,
     "3. Guardrails:",
     `   - Auto-suspend: ${describeSuspend(result.applied_idle_policy)}. Configured in Runta.`,
     `   - Auto-shutdown: ${describeShutdown(result.applied_auto_shutdown_policy)}. Configured in Runta.`,

@@ -20,15 +20,32 @@ def test_a_full_day_running_bills_all_three_resources():
     assert cost.total_usd == pytest.approx(cost.vcpu_usd + cost.memory_usd + cost.disk_usd)
 
 
-def test_suspended_bills_memory_and_disk_and_off_bills_disk_only():
-    """These are the unverified assumptions: the test pins down what the code assumes."""
+def test_suspended_and_off_cost_nothing():
+    """The assumption, from Runta's daily billing (not confirmed): idle time is free.
+    Only running hours cost money. The test pins down what the code assumes."""
     suspended = pricing.estimate_cost_per_day(vcpus=2, memory_mib=2048, disk_gib=32, running_hours=0, suspended_hours=24)
-    assert suspended.vcpu_usd == 0
-    assert suspended.memory_usd > 0 and suspended.disk_usd > 0
-
+    assert suspended.total_usd == 0
     off = pricing.estimate_cost_per_day(vcpus=2, memory_mib=2048, disk_gib=32, running_hours=0, suspended_hours=0)
-    assert off.vcpu_usd == 0 and off.memory_usd == 0
-    assert off.disk_usd == pytest.approx(suspended.disk_usd)
+    assert off.total_usd == 0
+    running = pricing.estimate_cost_per_day(vcpus=2, memory_mib=2048, disk_gib=32, running_hours=1, suspended_hours=23)
+    assert running.vcpu_usd > 0 and running.memory_usd > 0 and running.disk_usd > 0
+
+
+def test_the_idle_assumption_matches_runtas_billing():
+    # docs/api-spike.md, billing/usage over 7 days, for a 4 vCPU, 1 GiB, 48 GiB runtime that
+    # ran part of the time and was paused the rest (size from the dashboard, 2026-12-06).
+    vcpu_hours, memory_gib_hours, disk_gib_hours = 374.222777777777778, 93.633126695963543, 4494.74666666666664
+    hours_running = vcpu_hours / 4
+    # Memory and disk were billed for the hours it ran, not for the hours it existed:
+    assert memory_gib_hours / 1 == pytest.approx(hours_running, rel=0.01)
+    assert disk_gib_hours / 48 == pytest.approx(hours_running, rel=0.01)
+    # And the estimate gives the same day cost whether the rest of the day is spent
+    # suspended or off: nothing for the idle part.
+    suspended_rest = pricing.estimate_cost_per_day(4, 1024, 48, running_hours=17, suspended_hours=7)
+    off_rest = pricing.estimate_cost_per_day(4, 1024, 48, running_hours=17, suspended_hours=0)
+    assert suspended_rest.total_usd == off_rest.total_usd
+    # Dec 4 was billed 342 + 27 + 9 cents; 17 h of running gives the same within rounding.
+    assert suspended_rest.total_usd == pytest.approx(3.42 + 0.27 + 0.09, abs=0.05)
 
 
 def test_bad_inputs_are_rejected():

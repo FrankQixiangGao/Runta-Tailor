@@ -1,24 +1,25 @@
-// The plan, shown before anything is created in Runta. The user can change any
-// setting on it, and Tailor may suggest a cheaper setup next to theirs.
-// This component only draws: App.tsx asks the backend to recompute after a change.
+// The plan, shown before anything is created in Runta. Built to be scanned, top down:
+//   1. the monthly cost (big), what it saves, whether it fits the budget;
+//   2. Tailor's suggestion, ONE at a time, with [Accept] [Keep mine];
+//   3. the four settings the user can change;
+//   4. once fitted: a one-line summary and the Create button;
+//   5. everything else (sizes, policies, assumptions) folded into "Details & assumptions".
+// This component only draws: Tailor.tsx asks the backend to recompute after a change.
 
 import { useEffect, useId, useState } from "react";
 import {
-  askedForText,
-  budgetShareText,
+  budgetFitText,
   describeShutdown,
   describeSuspend,
   dollars,
-  estimateLabel,
   lifetimeLabel,
-  noSuspendText,
-  overBudgetText,
   runsPerDayText,
+  savingText,
   SIZE_NAMES,
-  suggestedText,
-  USAGE_NAMES,
+  LIFETIMES,
+  lifetimeOf,
 } from "../format";
-import type { Plan, Suggestion, TaskFields, TaskSize, Usage } from "../types";
+import type { Answer, Plan, Suggestion, TaskFields, TaskSize } from "../types";
 
 // The same limits the backend checks (backend/planning/sizing.py).
 const MAX_RUNS_PER_DAY = 1000;
@@ -27,99 +28,86 @@ const MAX_BUDGET_USD = 1_000_000;
 interface Props {
   /** The settings the controls show. Ahead of `plan.fields` while `updating`. */
   fields: TaskFields;
-  /** The last plan the backend computed: what is priced and what Launch sends. */
+  /** The last plan the backend computed: what is priced and what Create sends. */
   plan: Plan;
+  /** Tailor's next suggestion, or null when the plan is fitted. */
   suggestion: Suggestion | null;
-  /** True after "Keep mine": the suggestion is hidden until the next change. */
-  keptMine: boolean;
-  /** The user's own fields while Tailor's suggestion is in use, so they can switch back. */
-  fieldsBeforeSuggestion: TaskFields | null;
+  /** The suggestions answered so far. */
+  answered: Answer[];
   pricesAsOf: string;
+  /** Where the "idle time costs nothing" assumption comes from (from /api/status). */
+  idleBillingNote: string;
   /** False once this plan was launched, replaced by a newer one, or while busy. */
   editable: boolean;
   /** True while a change is being recomputed. */
   updating: boolean;
-  /** `fieldsBeforeSuggestion` is set only when the user takes Tailor's suggestion. */
-  onChangeFields: (fields: TaskFields, fieldsBeforeSuggestion: TaskFields | null) => void;
-  onKeepMine: (keptMine: boolean) => void;
+  onChangeFields: (fields: TaskFields) => void;
+  /** "Accept" (true) or "Keep mine" (false) on the current suggestion. */
+  onAnswer: (accepted: boolean) => void;
   onLaunch: () => void;
 }
 
 export function PlanCard(props: Props) {
-  const { fields, plan, suggestion, keptMine, fieldsBeforeSuggestion, pricesAsOf, editable, updating } = props;
+  const { fields, plan, suggestion, answered, pricesAsOf, idleBillingNote, editable, updating } = props;
   const { estimate } = plan;
   // Number boxes that hold something invalid right now ("", "0", "abc"), by name.
   const [invalidBoxes, setInvalidBoxes] = useState<Record<string, boolean>>({});
   const hasInvalidBox = Object.values(invalidBoxes).some(Boolean);
-  // Taking or undoing the suggestion uses the last reply, so wait for the newest one.
+  // Answering uses the last reply, so wait for the newest one.
   const canChoose = editable && !updating;
-  // Launch sends `plan`, so it must match what the card shows.
+  // Create sends `plan`, so it must match what the card shows.
   const canLaunch = canChoose && !hasInvalidBox;
-  const overBudget = overBudgetText(estimate);
-  const noSuspend = noSuspendText(estimate);
-  const budgetShare = budgetShareText(estimate);
+  const saving = savingText(estimate);
+  const budgetFit = budgetFitText(estimate);
+  // Honest counts: a change that was applied, and advice that changed nothing.
+  const changesAccepted = answered.filter((answer) => answer.accepted && answer.change.applied).length;
+  const tipsNoted = answered.filter((answer) => answer.accepted && !answer.change.applied).length;
   const ids = useId();
 
   function setBoxValidity(name: string, valid: boolean) {
     setInvalidBoxes((previous) => (previous[name] === !valid ? previous : { ...previous, [name]: !valid }));
   }
 
-  /** A change made by hand. It replaces any suggestion choice made before. */
   function change(changes: Partial<TaskFields>) {
-    props.onChangeFields({ ...fields, ...changes }, null);
+    props.onChangeFields({ ...fields, ...changes });
   }
 
   return (
     <section className="card">
       <p className="label">Your plan</p>
 
-      {/* The headline: this plan's cost. The key makes it flash each time the number
-          changes, so an edit below visibly updates it. */}
-      <p className="compare flash" key={dollars(estimate.cost_per_month_usd)}>
-        This plan ≈ {dollars(estimate.cost_per_month_usd)} / month <span className="muted">(estimate)</span>
+      {/* 1. The cost. The key makes it flash each time the number changes. The tag
+          says it is an estimate of the runtime only, not a measured, all-in price. */}
+      <p className="price flash" key={dollars(estimate.cost_per_month_usd)}>
+        ≈ {dollars(estimate.cost_per_month_usd)} / month <span className="price-tag">estimate · runtime only</span>
       </p>
-      <p className="muted">
-        At {runsPerDayText(fields.runs_per_day)}, runtime only: model (token) fees are not included.
-        {budgetShare && ` That is ${budgetShare}.`}
-        {noSuspend && ` ${noSuspend}`}
-      </p>
-
-      {fieldsBeforeSuggestion && (
-        <p className="muted">
-          Using Tailor's suggestion.{" "}
-          <button
-            type="button"
-            className="link"
-            disabled={!canChoose}
-            onClick={() => props.onChangeFields(fieldsBeforeSuggestion, null)}
-          >
-            Switch back to mine
-          </button>
+      {(saving || budgetFit) && (
+        <p className="saving">
+          {saving}
+          {saving && budgetFit && " · "}
+          {/* Red only when over budget. */}
+          {budgetFit && <span className={estimate.over_budget ? "over" : undefined}>{budgetFit}</span>}
         </p>
       )}
+      {/* The one assumption the price rests on most: said where the price is, not only in Details. */}
+      <p className="assumption">
+        Idle time (suspended or shut down) counted as free: {idleBillingNote}.
+      </p>
 
-      {suggestion && keptMine && (
-        <p className="muted">
-          You kept your own setup.{" "}
-          <button type="button" className="link" disabled={!canChoose} onClick={() => props.onKeepMine(false)}>
-            Show Tailor's suggestion
-          </button>
-        </p>
-      )}
+      {/* 2. Tailor's suggestion, one at a time. Announced to screen readers as it changes. */}
+      <div aria-live="polite">
+        {suggestion && (
+          <SuggestionCard
+            suggestion={suggestion}
+            number={answered.length + 1}
+            canChoose={canChoose}
+            onAnswer={props.onAnswer}
+          />
+        )}
+      </div>
 
-      {suggestion && !keptMine && (
-        <SuggestionBlock
-          plan={plan}
-          suggestion={suggestion}
-          canChoose={canChoose}
-          // Keep the user's own setup from before the FIRST suggestion they took, so
-          // "Switch back to mine" always goes back to theirs, not to an earlier suggestion.
-          onUse={(suggested) => props.onChangeFields(suggested.fields, fieldsBeforeSuggestion ?? fields)}
-          onKeepMine={() => props.onKeepMine(true)}
-        />
-      )}
-
-      <dl>
+      {/* 3. The four settings. */}
+      <dl className="fields">
         <dt>
           <label htmlFor={`${ids}-size`}>Task size</label>
         </dt>
@@ -135,30 +123,7 @@ export function PlanCard(props: Props) {
                 {name}
               </option>
             ))}
-          </select>{" "}
-          <span className="muted">~{plan.run_minutes} min per run (assumed)</span>
-        </dd>
-
-        <dt>
-          <label htmlFor={`${ids}-usage`}>Lifetime</label>
-        </dt>
-        <dd>
-          <select
-            id={`${ids}-usage`}
-            value={fields.usage}
-            disabled={!editable}
-            onChange={(event) => change({ usage: event.target.value as Usage })}
-          >
-            {Object.entries(USAGE_NAMES).map(([usage, name]) => (
-              <option key={usage} value={usage}>
-                {name}
-              </option>
-            ))}
           </select>
-          <div className="muted">{lifetimeLabel(fields)}</div>
-          {fields.needs_state_is_assumed && (
-            <div className="muted">Assumed: it needs nothing kept between runs (files, a login session, a cache).</div>
-          )}
         </dd>
 
         <dt>
@@ -172,12 +137,32 @@ export function PlanCard(props: Props) {
             isValid={(runs) => runs !== null && runs > 0 && runs <= MAX_RUNS_PER_DAY}
             onValidityChange={(valid) => setBoxValidity("runs", valid)}
             onChange={(runs) => change({ runs_per_day: runs as number, runs_per_day_is_default: false })}
-          />{" "}
-          {fields.runs_per_day_is_default && <span className="muted">(assumed, not stated)</span>}
+          />
         </dd>
 
         <dt>
-          <label htmlFor={`${ids}-budget`}>Monthly budget (USD)</label>
+          <label htmlFor={`${ids}-usage`}>Lifetime</label>
+        </dt>
+        <dd>
+          <select
+            id={`${ids}-usage`}
+            value={lifetimeOf(fields).key}
+            disabled={!editable}
+            onChange={(event) => {
+              const picked = LIFETIMES.find((lifetime) => lifetime.key === event.target.value) ?? LIFETIMES[1];
+              change({ usage: picked.usage, quick_suspend: picked.quickSuspend });
+            }}
+          >
+            {LIFETIMES.map((lifetime) => (
+              <option key={lifetime.key} value={lifetime.key}>
+                {lifetime.name}
+              </option>
+            ))}
+          </select>
+        </dd>
+
+        <dt>
+          <label htmlFor={`${ids}-budget`}>Budget / month</label>
         </dt>
         <dd>
           <NumberInput
@@ -191,96 +176,125 @@ export function PlanCard(props: Props) {
             onChange={(budget) => change({ budget_usd: budget })}
           />
         </dd>
-
-        <dt>Recommended size (estimate)</dt>
-        <dd>
-          {plan.vcpus} vCPU (fixed by Runta), {plan.memory_mib} MiB memory, {plan.disk_gib} GiB disk{" "}
-          <span className="muted">(follows task size)</span>
-        </dd>
-        <dt>Auto-suspend</dt>
-        <dd>
-          {describeSuspend(plan.idle_policy)} <span className="muted">(follows lifetime)</span>
-        </dd>
-        <dt>Auto-shutdown</dt>
-        <dd>
-          {describeShutdown(plan.auto_shutdown_policy)} <span className="muted">(follows lifetime)</span>
-        </dd>
-        <dt>Network</dt>
-        <dd>Allow only the domains this task needs (recommended; not applied in this prototype)</dd>
-        <dt>Estimated cost</dt>
-        <dd>
-          ≈ {dollars(estimate.cost_per_month_usd)} / month {estimateLabel(pricesAsOf)}
-        </dd>
       </dl>
 
-      {/* Red is used only here and for errors. */}
-      {overBudget && <p className="warning">{overBudget}</p>}
+      {/* 4. Fitted: no suggestion left. */}
+      {!suggestion && (
+        <>
+          <p className="fitted" aria-live="polite">
+            <strong>Fitted.</strong> {fittedSummary(changesAccepted, tipsNoted)} · ≈{" "}
+            {dollars(estimate.cost_per_month_usd)} / month
+          </p>
+          <button type="button" disabled={!canLaunch} onClick={props.onLaunch}>
+            Create agent and do a first run
+          </button>
+          <p className="muted">In live mode this creates one billable agent in your Runta account.</p>
+        </>
+      )}
+      {editable && hasInvalidBox && (
+        <p className="muted" role="alert">
+          A setting above is not a valid number. Fix it first.
+        </p>
+      )}
 
-      <details className="muted">
-        <summary>How we estimate</summary>
+      {/* 5. Everything else, for whoever wants it. Every assumption stays written down. */}
+      <details className="details">
+        <summary>Details &amp; assumptions</summary>
+        <dl>
+          <dt>Run length</dt>
+          <dd>About {plan.run_minutes} min per run (assumed for this task size)</dd>
+          <dt>Runs per day</dt>
+          <dd>
+            {runsPerDayText(fields.runs_per_day)}
+            {fields.runs_per_day_is_default && " (assumed: you did not say)"}
+          </dd>
+          <dt>Lifetime</dt>
+          <dd>
+            {lifetimeLabel(fields)}
+            {fields.needs_state_is_assumed && ". Assumed: it needs nothing kept between runs (files, a login session, a cache)."}
+          </dd>
+          <dt>Size</dt>
+          <dd>
+            {plan.vcpus} vCPU (fixed by Runta), {plan.memory_mib} MiB memory, {plan.disk_gib} GiB disk: our estimate for
+            this task size, used for the price; this prototype does not resize the runtime
+          </dd>
+          <dt>Auto-suspend</dt>
+          <dd>{describeSuspend(plan.idle_policy)} (set by the lifetime)</dd>
+          <dt>Auto-shutdown</dt>
+          <dd>{describeShutdown(plan.auto_shutdown_policy)} (follows lifetime)</dd>
+          <dt>Network</dt>
+          <dd>Allow only the sites this task needs (recommended, not applied in this prototype)</dd>
+          <dt>Budget</dt>
+          <dd>A warning from this tool only; Runta does not enforce it</dd>
+        </dl>
+
+        {(answered.length > 0 || suggestion) && (
+          <>
+            <p className="label">Tailor's suggestions</p>
+            <ul>
+              {answered.map(({ change: answeredChange, accepted }) => (
+                <li key={answeredChange.topic}>
+                  {accepted ? "Accepted" : "Kept mine"}: {answeredChange.title}.
+                  {answeredChange.details && ` ${answeredChange.details}`}
+                </li>
+              ))}
+              {suggestion && (
+                <li>
+                  Open: {suggestion.change.title}.{suggestion.change.details && ` ${suggestion.change.details}`}
+                </li>
+              )}
+            </ul>
+          </>
+        )}
+
         <p>
-          Assumes about {plan.run_minutes} minutes per run. "No auto-suspend" is the same size running 24 hours a
-          day. The estimate assumes a suspended runtime is billed for memory and disk and a shut-down one for disk
-          only; this has not been verified with Runta. In this prototype the suspend and shutdown settings are
-          applied to the agent; memory and disk are a recommendation used for the estimate.
+          How we estimate: unit prices as of {pricesAsOf} times size times the hours the runtime is up (running,
+          or waiting idle before it suspends). "Left on 24/7" is the same size with no auto-suspend, what a new
+          agent does by default. A suspended or shut-down runtime is counted as free: Runta's daily billing for
+          Dec 3-5 charged memory and disk only for the hours a runtime ran, and nothing while it was paused.
+          Runta has not confirmed this. Model (token) fees are not included. Scheduling is not included in this
+          prototype: Create does one first run now.
         </p>
       </details>
-
-      <button type="button" disabled={!canLaunch} onClick={props.onLaunch}>
-        Create agent and do a first run
-      </button>
-      {editable && hasInvalidBox && <p className="muted">Fix the setting marked in red first.</p>}
-      <p className="muted">
-        In live mode each launch creates one new billable agent in your Runta account. Scheduling is not included
-        in this prototype: this does one first run now, and later runs are not scheduled.
-      </p>
     </section>
   );
 }
 
-interface SuggestionProps {
-  plan: Plan;
-  suggestion: Suggestion;
-  canChoose: boolean;
-  onUse: (suggested: Plan) => void;
-  onKeepMine: () => void;
+/** "1 change accepted · 1 tip noted", "No changes accepted". */
+function fittedSummary(changes: number, tips: number): string {
+  const changesText = changes === 0 ? "No changes accepted" : `${changes} change${changes === 1 ? "" : "s"} accepted`;
+  return tips === 0 ? changesText : `${changesText} · ${tips} tip${tips === 1 ? "" : "s"} noted`;
 }
 
-/** "You asked for … → $A" next to "Tailor suggests … → $B", each change with its reason. */
-function SuggestionBlock({ plan, suggestion, canChoose, onUse, onKeepMine }: SuggestionProps) {
-  const suggested = suggestion.plan;
+interface SuggestionCardProps {
+  suggestion: Suggestion;
+  /** 1, 2 or 3: Tailor makes at most three. */
+  number: number;
+  canChoose: boolean;
+  onAnswer: (accepted: boolean) => void;
+}
+
+/** One suggestion: what to change (and what it would cost), one reason, two buttons. */
+function SuggestionCard({ suggestion, number, canChoose, onAnswer }: SuggestionCardProps) {
+  const { change, plan } = suggestion;
   return (
     <div className="suggestion">
-      <p className="label">Tailor suggests</p>
-      {/* Only when a change can be applied: advice alone (network) has no price to compare. */}
-      {suggested && (
-        <>
-          <p>
-            You asked for: {askedForText(plan.fields)} → ≈ {dollars(plan.estimate.cost_per_month_usd)} / month
-          </p>
-          <p className="compare">
-            Tailor suggests: {suggestedText(suggestion.changes)} → ≈ {dollars(suggested.estimate.cost_per_month_usd)}{" "}
-            / month
-          </p>
-        </>
-      )}
-      <ul>
-        {suggestion.changes.map((change) => (
-          <li key={change.title}>
-            <strong>{change.title}.</strong> Why: {change.why}
-          </li>
-        ))}
-      </ul>
-      {suggested && (
-        <div className="choices">
-          <button type="button" disabled={!canChoose} onClick={() => onUse(suggested)}>
-            Use Tailor's suggestion
-          </button>
-          <button type="button" className="secondary" disabled={!canChoose} onClick={onKeepMine}>
-            Keep mine
-          </button>
-        </div>
-      )}
+      <p className="label">Tailor suggests · {number} of up to 3</p>
+      {/* Advice changes nothing in this prototype: say so where it is decided, not only in Details. */}
+      {!change.applied && <p className="price-tag">advice · not applied in this prototype</p>}
+      <p className="suggestion-head">
+        {change.title}
+        {plan && ` → ≈ ${dollars(plan.estimate.cost_per_month_usd)} / month`}
+      </p>
+      <p className="suggestion-why">{change.why}</p>
+      <div className="choices">
+        <button type="button" disabled={!canChoose} onClick={() => onAnswer(true)}>
+          Accept
+        </button>
+        <button type="button" className="secondary" disabled={!canChoose} onClick={() => onAnswer(false)}>
+          Keep mine
+        </button>
+      </div>
     </div>
   );
 }

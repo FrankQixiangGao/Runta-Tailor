@@ -36,11 +36,10 @@ Slot = Literal["task", "runs_per_day", "budget_usd", "needs_state"]
 # The order the chat asks in: the task first, money last.
 SLOTS: tuple[Slot, ...] = ("task", "runs_per_day", "budget_usd")
 MAX_ASKS = 2
-# With this many runs a day or fewer, and nothing to keep, the runtime shuts down after each run.
-# On purpose one lower than suggest.MAX_RUNS_FOR_SHUT_DOWN (3): at 3 runs a day the plan
-# keeps what the user's task looks like (always available) and Tailor then argues, with
-# numbers, that shutting down is cheaper. That pushback is the point of the product.
-MAX_RUNS_TO_SHUT_DOWN_BY_DEFAULT = 2
+# With this many runs a day or fewer, and nothing to keep, the plan suspends after 4 idle
+# minutes from the start. At 3 runs a day it keeps the usual 15, and Tailor then argues,
+# with numbers, that suspending sooner is cheaper (suggest.MAX_RUNS_FOR_QUICK_SUSPEND).
+MAX_RUNS_TO_QUICK_SUSPEND_BY_DEFAULT = 2
 
 
 class TaskInfo(BaseModel):
@@ -185,9 +184,11 @@ def next_turn(state: ChatState, found: MessageFields) -> tuple[ChatState, Questi
 
     # 4. Everything is there.
     new.pending = None
+    usage, quick_suspend = pick_lifetime(new.task.usage, new.runs_per_day, new.needs_state)
     fields = TaskFields(
         task_size=new.task.task_size,
-        usage=pick_usage(new.task.usage, new.runs_per_day, new.needs_state),
+        usage=usage,
+        quick_suspend=quick_suspend,
         task_kind=new.task.task_kind,
         runs_per_day=new.runs_per_day,
         runs_per_day_is_default=new.runs_per_day_is_default,
@@ -201,15 +202,19 @@ def next_turn(state: ChatState, found: MessageFields) -> tuple[ChatState, Questi
     return new, Ready(fields=fields, text=_join(_got_it(understood), _assuming(assumed), ready_text))
 
 
-def pick_usage(asked_usage: str, runs_per_day: float, needs_state: bool) -> str:
-    """How the runtime lives between runs, by the defaults in docs/conversation-spec.md."""
+def pick_lifetime(asked_usage: str, runs_per_day: float, needs_state: bool) -> tuple[str, bool]:
+    """(usage, quick_suspend): how the runtime lives between runs, by the defaults in
+    docs/conversation-spec.md. It never shuts down by default: with idle time counted as
+    free, shutting down saves nothing over suspending, and whether a shut-down runtime
+    restarts for the next run is not verified.
+    """
     if asked_usage == "test":
-        return "test"  # the user is only trying it out
+        return "test", False  # the user is only trying it out
     if needs_state:
-        return "always_on"  # suspends when idle and keeps its state
-    if runs_per_day <= MAX_RUNS_TO_SHUT_DOWN_BY_DEFAULT:
-        return "shut_down_after_run"  # nothing to keep and few runs: the cheapest
-    return "always_on"
+        return "always_on", False  # suspends after the usual 15 idle minutes, keeps its state
+    if runs_per_day <= MAX_RUNS_TO_QUICK_SUSPEND_BY_DEFAULT:
+        return "always_on", True  # nothing to keep and few runs: suspend after 4 idle minutes
+    return "always_on", False
 
 
 def _ask(

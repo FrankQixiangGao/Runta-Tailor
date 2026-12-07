@@ -17,7 +17,7 @@ Security notes (the server can create billable resources, so these matter):
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,14 +25,14 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.api import security
 from backend.planning import pricing
 from backend.planning.conversation import ChatState, MessageFields, Ready, Slot, next_turn
 from backend.planning.extract import GREETING, ExtractionError, ModelUnavailableError
 from backend.planning.sizing import TaskFields, build_plan, parse_task_fields
-from backend.planning.suggest import suggest
+from backend.planning.suggest import MAX_SUGGESTIONS, Topic, suggest
 from backend.runta import flow
 from backend.runta.client import RuntaApiError
 
@@ -78,9 +78,15 @@ class ChatRequest(BaseModel):
 
 
 class FieldsRequest(BaseModel):
-    """The task fields sent back by the page, for /api/plan and /api/launch."""
+    """The task fields sent back by the page, for /api/launch."""
 
     fields: dict
+
+
+class PlanRequest(FieldsRequest):
+    """For /api/plan: the fields, and the suggestion topics the user already answered."""
+
+    answered: list[Topic] = Field(default_factory=list, max_length=MAX_SUGGESTIONS)
 
 
 def create_app(config: AppConfig) -> FastAPI:
@@ -144,6 +150,8 @@ def create_app(config: AppConfig) -> FastAPI:
             "provider_ready": len(providers) > 0,
             "dashboard_url": config.dashboard_url,
             "prices_as_of": pricing.PRICES_AS_OF,
+            # Where the "idle time is free" assumption comes from, shown next to the estimate.
+            "idle_billing_note": pricing.IDLE_BILLING_SOURCE,
             # Tailor introduces itself with this before the user types anything.
             "greeting": GREETING,
         }
@@ -177,12 +185,13 @@ def create_app(config: AppConfig) -> FastAPI:
         return {"question": turn, "state": state}
 
     @app.post("/api/plan")
-    def recompute_plan(body: FieldsRequest) -> dict:
-        """Recomputes the plan after the user changes a field on the plan card.
+    def recompute_plan(body: PlanRequest) -> dict:
+        """Recomputes the plan, and Tailor's next suggestion, after the user changes a
+        field on the plan card or answers a suggestion.
 
         Pure math on validated fields: creates nothing in Runta, calls no model.
         """
-        return _plan_and_suggestion(_checked(body.fields))
+        return _plan_and_suggestion(_checked(body.fields), body.answered)
 
     @app.post("/api/launch")
     def launch(body: FieldsRequest) -> dict:
@@ -245,9 +254,9 @@ def _checked(raw_fields: dict) -> TaskFields:
         raise ApiError(400, "Invalid plan. Please start again.")
 
 
-def _plan_and_suggestion(fields: TaskFields) -> dict:
-    """The plan for what the user asked, and Tailor's suggestion (None when no rule fires)."""
-    return {"plan": build_plan(fields), "suggestion": suggest(fields)}
+def _plan_and_suggestion(fields: TaskFields, answered: Sequence[str] = ()) -> dict:
+    """The plan for these fields, and Tailor's next suggestion (None when the plan is fitted)."""
+    return {"plan": build_plan(fields), "suggestion": suggest(fields, answered)}
 
 
 def _error_response(status: int, message: str) -> JSONResponse:

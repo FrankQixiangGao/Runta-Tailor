@@ -9,9 +9,11 @@ interface Props {
   result: LaunchResult;
   status: Status;
   onShare: () => void;
+  /** Back to the dashboard, where the new runtime is listed with its estimate. */
+  onBackToDashboard: () => void;
 }
 
-export function ResultCard({ plan, result, status, onShare }: Props) {
+export function ResultCard({ plan, result, status, onShare, onBackToDashboard }: Props) {
   const { estimate, fields } = plan;
   const overBudget = overBudgetText(estimate);
   // One report per result is enough, so the button works once.
@@ -36,8 +38,12 @@ export function ResultCard({ plan, result, status, onShare }: Props) {
       {overBudget && <p className="warning">{overBudget}</p>}
 
       <p className="muted">
-        Agent id: {result.agent_id}. It stays in your Runta account, and is billed, until you delete it in the
-        dashboard.{" "}
+        Agent id: {result.agent_id}. It stays in your Runta account, and is billed, until you delete it in the{" "}
+        {/* The real dashboard: the one this page opens on is only a mock. */}
+        <a href={status.dashboard_url} target="_blank" rel="noopener noreferrer">
+          Runta dashboard
+        </a>
+        .{" "}
         {result.applied_auto_shutdown_policy.mode === "enabled"
           ? "After auto-shutdown it stays off; whether a new run restarts it by itself has not been verified."
           : "Whether a suspended agent wakes up by itself for a new run has not been verified."}
@@ -52,6 +58,9 @@ export function ResultCard({ plan, result, status, onShare }: Props) {
         }}
       >
         Share with your manager
+      </button>{" "}
+      <button type="button" className="secondary" onClick={onBackToDashboard}>
+        See it on the dashboard
       </button>
     </section>
   );

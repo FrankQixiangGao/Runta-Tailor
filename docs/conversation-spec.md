@@ -71,58 +71,84 @@ Do not ask any other question that would not change the plan or the price.
 
 Every number comes from the cost estimator in code. *`backend/planning/sizing.py`, `pricing.py`.*
 
-Defaults (*`conversation.py`, `pick_usage`*):
+Defaults (*`conversation.py`, `pick_lifetime`*). Never shut down by default: with idle time
+counted as free, shutting down saves nothing over suspending, and a restart for the next run is
+not verified.
 
 - The user is only trying it out → trial (shuts down after a fixed time).
-- State needed → suspend after idle; no auto-shutdown.
-- Runs ≤ 2 per day and no state needed → shut down after each run.
-- Otherwise → suspend after idle; no auto-shutdown.
+- State needed → always-on, suspend after 15 idle minutes; no auto-shutdown.
+- Runs ≤ 2 per day and no state needed → always-on, suspend after 4 idle minutes.
+- Otherwise → always-on, suspend after 15 idle minutes (rule 1 may then suggest 4).
 
 Always show the always-on cost next to the tailored cost.
 
-## Push back (the aha moment)
+## Push back (the aha moment): fitting, one suggestion at a time
 
-*`backend/planning/suggest.py`*
+*`backend/planning/suggest.py`; the card is `frontend/src/components/PlanCard.tsx`.*
 
-After showing the plan the user asked for, check the rules below. If one applies, add one
-recommendation as a side-by-side choice, never as an open question:
+After showing the plan the user asked for, Tailor fits it like a tailor: a few rounds, then a
+final fitting. Pushing back has limits, so it helps instead of nagging:
 
-```
-You asked for: <their setup> → <cost>
-Tailor suggests: <change> → <cost>
-Why: <one sentence the user didn't know>
-[Use Tailor's suggestion] [Keep mine]
-```
+1. **One suggestion at a time.** Each is a small card: what to change (and its price), one
+   sentence on why, and **[Accept] [Keep mine]**. The next appears only after the user chooses.
+   Never an open question.
+2. **At most three, and only rules that apply.** If none applies, the plan is fitted at once.
+3. **"Keep mine" is final.** That topic never comes back. Two rules that propose the same thing
+   (1 and 2 both say "suspend after 4 idle minutes"; 3 and 4 both lower the runs) share a topic, so one "Keep mine" ends both.
+4. **Then a one-line summary** with the Create button:
+   `Fitted. 1 change accepted · 1 tip noted · ≈ $1.08 / month` (advice is counted
+   as a tip noted, never as a change)
+5. **After Create, the dashboard lists the runtime** with an "Est. cost / mo" column: Tailor's
+   estimate stays with the runtime. The budget shows as a warning from Tailor, not enforced by
+   Runta.
 
-At most **one cost rule** (1 to 3, the first that applies) and, in addition, at most **one safety
-rule** (4 or 5, the first that applies). Safety rules are advice: they change no price.
+Rules, in priority order (the first that applies and is not answered yet):
 
-Cost rules, in priority order:
-
-1. **Paying for idle time.** Short runs (a few minutes), a few times a day, on a runtime that
-   suspends but never shuts down, with no state needed → suggest shutting down after each run.
-   The reason must not state as fact that a suspended runtime is billed: that is our assumption.
+1. **Paying for idle time.** An always-on runtime with short runs (a few minutes), a few times a
+   day → suggest suspending after 4 idle minutes instead of 15. The wait before suspending is
+   billed as running; idle time itself is assumed free (see Honesty). It stays always-on and
+   keeps its state, so nothing depends on a shut-down runtime restarting.
 2. **Over budget.** Estimate exceeds budget → suggest the cheapest setup that still does the task,
    or say plainly that it doesn't fit.
 3. **More runs than the task needs.** Only when the task itself implies it (e.g. summarizing a
    daily digest 3 times a day) → suggest fewer runs. Offer it as an option; the user knows their
    needs.
-
-Safety rules, in priority order:
-
-4. **Open network.** Task touches specific websites (scraping, fetching pages) → suggest allowing
-   only those domains.
-5. **Secrets.** Task needs credentials (inbox, API keys, repo access) → suggest storing them as
-   Runta secrets. Never ask the user to paste a key into the chat.
+4. **Start small while trying.** A trial that runs more than 3 times a day → "try 1 run a day
+   for a week; go up once it proves useful". Never "you run too often": the user may keep theirs.
+   Shares its topic with rule 3, so only one of them is ever shown.
+5. **Open network.** Task touches specific websites (scraping, fetching pages) → suggest allowing
+   only those domains. Advice: accepting it changes no price.
+6. **Secrets.** Task needs credentials (inbox, API keys, repo access) → suggest storing them as
+   Runta secrets. Never ask the user to paste a key into the chat. Advice, as above.
 
 If no rule applies, don't push back. A recommendation without a concrete reason is worse than none.
+
+## The plan card
+
+Built to be scanned. Cover the bottom half: the top three lines must say what it costs, what it
+saves, and what to press.
+
+```
+≈ $1.08 / month  [estimate · runtime only]
+instead of $86.72 left on 24/7 · 99% less · fits your $10 budget
+Idle time (suspended or shut down) counted as free: based on Runta's daily billing; not confirmed
+[ one suggestion card: change → price, one sentence, Accept / Keep mine ]
+Task size · Runs per day · Lifetime · Budget         (editable)
+Fitted. 1 change accepted · ≈ $1.08 / month
+[ Create agent and do a first run ]
+▸ Details & assumptions   (sizes, policies, every assumption and "not applied" note)
+```
 
 ## Honesty
 
 - Every cost is an estimate. Runtime cost only; model (token) fees are not included. Say so once,
   briefly.
+- The estimate counts idle time (suspended or shut down) as free, based on Runta's daily billing
+  for Dec 3-5, not confirmed by Runta. Say so next to the price, with the source, because the
+  price rests on it more than on anything else.
 - Label anything this prototype recommends but does not apply (e.g. network allowlist, secrets,
-  scheduling) as "recommended, not applied in this prototype".
+  scheduling) as "recommended, not applied in this prototype". Such notes may sit under
+  "Details & assumptions"; the price always keeps its visible "estimate · runtime only" tag.
 - Nothing is created until the user presses the button. Say this once, on the plan.
 
 ## Tone

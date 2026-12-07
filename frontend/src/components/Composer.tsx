@@ -28,7 +28,8 @@ export function Composer({ disabled, showExamples, onSend }: Props) {
   // after each reply), so the user can just keep typing.
   const textarea = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    if (!disabled) textarea.current?.focus();
+    // preventScroll: focusing must not stop the chat's own scroll to the newest message.
+    if (!disabled) textarea.current?.focus({ preventScroll: true });
   }, [disabled]);
 
   function send() {
