@@ -18,7 +18,8 @@ interface Props {
   launchablePlanId: number | null;
   onChangeFields: (planId: number, fields: TaskFields) => void;
   onAnswer: (planId: number, accepted: boolean) => void;
-  onLaunch: (plan: Plan) => void;
+  /** `accessCode` is given only on the public demo. */
+  onLaunch: (planId: number, plan: Plan, accessCode?: string) => void;
   onShare: (plan: Plan, result: LaunchResult) => void;
   onBackToDashboard: () => void;
 }
@@ -57,7 +58,8 @@ export function MessageList(props: Props) {
                 updating={message.updating}
                 onChangeFields={(fields) => props.onChangeFields(message.id, fields)}
                 onAnswer={(accepted) => props.onAnswer(message.id, accepted)}
-                onLaunch={() => props.onLaunch(message.plan)}
+                publicDemo={status.public_demo}
+                onLaunch={(accessCode) => props.onLaunch(message.id, message.plan, accessCode)}
               />
             );
           case "result":
@@ -66,6 +68,7 @@ export function MessageList(props: Props) {
                 key={message.id}
                 plan={message.plan}
                 result={message.result}
+                deletesAt={message.deletesAt}
                 status={status}
                 onShare={() => props.onShare(message.plan, message.result)}
                 onBackToDashboard={props.onBackToDashboard}

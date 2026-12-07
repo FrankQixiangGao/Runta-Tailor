@@ -1,0 +1,13 @@
+# Everything that must NOT go into the Cloud Run image. Above all the keys.
+.env
+.env.*
+.git
+.venv
+.pytest_cache
+**/__pycache__
+*.egg-info
+frontend
+public
+tests
+docs
+.DS_Store

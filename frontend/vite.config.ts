@@ -10,14 +10,14 @@ export default defineConfig({
   // `npm test`: component tests need a pretend browser (jsdom) to render into.
   test: { environment: "jsdom" },
 
-  // `npm run dev`: Vite serves the page on its own port and passes /api calls on
+  // `npm run dev`: Vite serves the page on its own port and passes /v1 calls on
   // to the Python backend, so the browser only ever talks to one address.
   // changeOrigin stays false so the backend sees the same Host the browser used.
   // Its "is this request from our own page?" check (../backend/api/security.py)
   // compares Host with Origin, and both are then the Vite address.
   server: {
     proxy: {
-      "/api": { target: BACKEND, changeOrigin: false },
+      "/v1": { target: BACKEND, changeOrigin: false },
     },
   },
 

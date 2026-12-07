@@ -2,6 +2,8 @@
 
     make mock    mock mode: no keys, no network
     make live    live mode: needs the two keys in .env
+    PUBLIC_DEPLOY=1  the public demo on Cloud Run: live mode plus the protections
+                     in backend/api/public_demo.py. Keys come from Secret Manager.
 
 This is the ONLY file that reads environment variables (see `read_settings`).
 In live mode the keys come from .env. They are handed to the two API clients and
@@ -10,17 +12,21 @@ are never printed, logged or sent to the browser. In mock mode .env is not opene
 
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import timedelta
 from pathlib import Path
 
 import uvicorn
 from dotenv import load_dotenv
 
+from backend.api.public_demo import PublicDemo, RateLimit
 from backend.api.routes import PUBLIC_DIR, AppConfig, create_app
 from backend.mock import MOCK_TIMING, MockRunta, mock_extract
 from backend.planning.extract import DEFAULT_MODEL, ClaudeExtractor, make_claude_client
 from backend.runta.client import RuntaClient
 from backend.runta.flow import LIVE_TIMING
+from backend.runta.launch_store import MemoryLaunchStore, make_firestore_launch_store
+from backend.runta.ledger import Caps, MemoryLedger, make_firestore_ledger
 
 FRONTEND_DIR = PUBLIC_DIR.parent / "frontend"
 BUILD_COMMAND = "make build"
@@ -39,12 +45,21 @@ class Settings:
     anthropic_model: str
     runta_base_url: str
     runta_dashboard_url: str
+    # Only for the public deploy (PUBLIC_DEPLOY=1). See public_deploy_config.
+    public_deploy: bool
+
+
+# The public demo's launch limits. Frank chose them on 2026-12-07. (The chat and
+# access-code rate limits are in public_deploy_config: each RateLimit keeps its own counters.)
+PUBLIC_CAPS = Caps(per_day=3, total=10)
+PUBLIC_DELETE_AFTER = timedelta(minutes=30)
 
 
 def read_settings() -> Settings:
     """Reads every setting from the environment, in one place."""
     mock_mode = os.environ.get("MOCK_MODE") == "1"
-    if not mock_mode:
+    public_deploy = os.environ.get("PUBLIC_DEPLOY") == "1"
+    if not mock_mode and not public_deploy:
         load_dotenv()  # copies the values in .env into this process's environment
     return Settings(
         mock_mode=mock_mode,
@@ -55,7 +70,44 @@ def read_settings() -> Settings:
         anthropic_model=os.environ.get("ANTHROPIC_MODEL") or DEFAULT_MODEL,
         runta_base_url=os.environ.get("RUNTA_BASE_URL", "https://api.runta.com"),
         runta_dashboard_url=os.environ.get("RUNTA_DASHBOARD_URL", "https://dashboard.runta.com"),
+        public_deploy=public_deploy,
     )
+
+
+def public_deploy_config(settings: Settings) -> AppConfig:
+    """Live mode plus the public deploy's protections, from the environment Cloud Run gives us.
+
+    ALLOWED_ORIGIN      the Vercel address, e.g. https://runta-tailor.vercel.app
+    LAUNCH_ACCESS_CODE  the code "Create agent" asks for      (from Secret Manager)
+    CLEANUP_TOKEN       what Cloud Scheduler sends to clean up (from Secret Manager)
+    LAUNCH_ENABLED      the kill switch: 0 refuses every launch (default 1)
+    STORAGE             where the ledger and the launches are kept: "firestore"
+                        (default) or "memory" (only to try the public mode locally)
+    """
+    missing = [name for name in ("ALLOWED_ORIGIN", "LAUNCH_ACCESS_CODE", "CLEANUP_TOKEN") if not os.environ.get(name)]
+    if missing:
+        sys.exit(f"The public deploy needs these settings: {', '.join(missing)}")
+
+    storage = os.environ.get("STORAGE", "firestore")
+    if storage not in ("firestore", "memory"):
+        sys.exit(f'STORAGE must be "firestore" or "memory", not {storage!r}')
+    if storage == "memory":
+        ledger, launch_store = MemoryLedger(), MemoryLaunchStore()
+    else:
+        ledger, launch_store = make_firestore_ledger(), make_firestore_launch_store()
+
+    public_demo = PublicDemo(
+        allowed_origin=os.environ["ALLOWED_ORIGIN"].rstrip("/"),
+        access_code=os.environ["LAUNCH_ACCESS_CODE"],
+        cleanup_token=os.environ["CLEANUP_TOKEN"],
+        launch_enabled=os.environ.get("LAUNCH_ENABLED", "1") != "0",
+        caps=PUBLIC_CAPS,
+        delete_after=PUBLIC_DELETE_AFTER,
+        ledger=ledger,
+        chat_limit=RateLimit(per_minute=10, per_day=300),
+        code_attempts=RateLimit(per_minute=5, per_day=50),
+    )
+    return replace(live_config(settings), public_demo=public_demo, launch_store=launch_store)
 
 
 def live_config(settings: Settings) -> AppConfig:
@@ -108,17 +160,27 @@ def page_build_problem(frontend_dir: Path, public_dir: Path) -> str | None:
 
 
 def main() -> None:
-    problem = page_build_problem(FRONTEND_DIR, PUBLIC_DIR)
-    if problem:
-        sys.exit(problem)
-
     settings = read_settings()
-    config = mock_config(settings) if settings.mock_mode else live_config(settings)
-    mode = "MOCK mode (no network calls)" if config.mock_mode else "LIVE mode (calls Runta and Anthropic)"
-    print(f"Runta Tailor: http://localhost:{settings.port}  [{mode}]")
-    # 127.0.0.1 only: the server is not reachable from other machines.
+    if settings.public_deploy:
+        # Cloud Run: no page here (Vercel serves it), and it must listen on every
+        # address, or nothing can reach it. Never mock: the public demo is live on
+        # purpose (Frank, 2026-12-07).
+        config = public_deploy_config(settings)
+        host = "0.0.0.0"
+        banner = f"Runta Tailor public API on port {settings.port}  [LIVE mode, public demo protections on]"
+    else:
+        problem = page_build_problem(FRONTEND_DIR, PUBLIC_DIR)
+        if problem:
+            sys.exit(problem)
+        config = mock_config(settings) if settings.mock_mode else live_config(settings)
+        # 127.0.0.1 only: the server is not reachable from other machines.
+        host = "127.0.0.1"
+        mode = "MOCK mode (no network calls)" if config.mock_mode else "LIVE mode (calls Runta and Anthropic)"
+        banner = f"Runta Tailor: http://localhost:{settings.port}  [{mode}]"
+
+    print(banner)
     # log_level "warning" keeps request lines (and so user input) out of the log.
-    uvicorn.run(create_app(config), host="127.0.0.1", port=settings.port, log_level="warning")
+    uvicorn.run(create_app(config), host=host, port=settings.port, log_level="warning")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,48 @@ export interface Status {
   idle_billing_note: string;
   /** Tailor's introduction, shown before the user types. */
   greeting: string;
+  /** The public demo's rules; null when run locally. */
+  public_demo: PublicDemoStatus | null;
+}
+
+/** The steps of a launch, in order (backend/runta/flow.py, Step). */
+export type LaunchStep = "creating_agent" | "starting_runtime" | "applying_policy" | "first_run" | "reading_savings";
+
+/** An API error, as every endpoint returns it (backend/api/errors.py). */
+export interface ApiErrorBody {
+  /** For the page to decide what to do, such as "access_code_invalid". */
+  code: string;
+  /** Safe to show. */
+  message: string;
+  /** Whether sending the same request again later can work. */
+  retryable: boolean;
+}
+
+/** One "create agent and do a first run", as GET /v1/launches/{id} returns it. */
+export interface Launch {
+  id: string;
+  /** running (see `step`), succeeded (see `result`) or failed (see `error`). */
+  status: "running" | "succeeded" | "failed";
+  /** The step in progress; null before the first one and once it has ended. */
+  step: LaunchStep | null;
+  plan: Plan;
+  result: LaunchResult | null;
+  error: ApiErrorBody | null;
+  agent_id: string | null;
+  /** When the public demo deletes the agent (ISO time); null when run locally. */
+  deletes_at: string | null;
+  /** When it last changed (ISO time). */
+  updated_at: string;
+}
+
+/** The public demo's rules, so the page can explain them before "Create". */
+export interface PublicDemoStatus {
+  /** False when the kill switch is on: no agent can be created. */
+  launch_enabled: boolean;
+  /** How many more agents the demo may create right now (daily and total caps). */
+  launches_left: number;
+  /** Every demo agent is deleted this many minutes after it is created. */
+  delete_after_minutes: number;
 }
 
 export type TaskSize = "S" | "M" | "L";
@@ -144,7 +186,8 @@ export type NewMessage =
       /** True while a change is being recomputed: Create and the suggestion buttons wait. */
       updating: boolean;
     }
-  | { kind: "result"; plan: Plan; result: LaunchResult }
+  /** `deletesAt`: when the public demo deletes this agent (ISO time), or null. */
+  | { kind: "result"; plan: Plan; result: LaunchResult; deletesAt: string | null }
   | { kind: "report"; text: string };
 
 /** One entry in the conversation shown on screen. The id tells React which is which. */

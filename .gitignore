@@ -14,6 +14,11 @@ __pycache__/
 # Page: installed packages, and the built page (made by `make build`)
 node_modules/
 public/
+# The page as Vercel builds it (frontend/vercel.json)
+frontend/dist/
 
 # macOS
 .DS_Store
+
+# Vercel's link to its project (made by `vercel link`)
+.vercel

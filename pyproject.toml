@@ -17,6 +17,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]
+# Only the public deploy on Cloud Run: keeps the launch count and the list of demo
+# agents to delete (backend/runta/ledger.py). Installed by the Dockerfile.
+cloud = ["google-cloud-firestore>=2.19,<3"]
 
 # Tells pip which folder is the code (everything under backend/).
 [tool.setuptools.packages.find]

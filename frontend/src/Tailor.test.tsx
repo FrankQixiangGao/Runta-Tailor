@@ -2,14 +2,26 @@
 // Send, look at the page. The backend is replaced by fakes (./api is mocked), so
 // each test decides what the "backend" answers and checks what the page sent.
 
+import { StrictMode } from "react";
 import { cleanup, configure, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "./api";
 import { Tailor } from "./Tailor";
-import type { LaunchResult, Plan, Suggestion } from "./types";
+import { polling } from "./launches";
+import type { Launch, LaunchResult, Plan, PublicDemoStatus, Status, Suggestion } from "./types";
 
-vi.mock("./api");
+// Every function is replaced by a fake; the error class stays real, so the page can
+// tell a refused request (with its status) from any other failure.
+vi.mock("./api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./api")>();
+  const fakes: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(actual)) {
+    fakes[name] = typeof value === "function" ? vi.fn() : value;
+  }
+  // A class is also a "function", so put the real error class back: the page checks `instanceof ApiRequestError`.
+  return { ...fakes, ApiRequestError: actual.ApiRequestError };
+});
 
 // Assistant text is typed out; the part not typed yet is in the page but invisible
 // (class "untyped"). Tests must not count it as shown, so text searches skip it.
@@ -33,6 +45,22 @@ const result: LaunchResult = {
   savings: { tokens_before: 1000, saved_tokens: 150, percent: 15, compressed_requests: 1 },
   savings_read_failed: false,
 };
+
+/** A launch as GET /v1/launches/{id} returns it: succeeded, unless `changes` say otherwise. */
+function launchOf(launchedPlan: Plan, changes: Partial<Launch> = {}): Launch {
+  return {
+    id: "launch-1",
+    status: "succeeded",
+    step: null,
+    plan: launchedPlan,
+    result,
+    error: null,
+    agent_id: result.agent_id,
+    deletes_at: null,
+    updated_at: new Date().toISOString(),
+    ...changes,
+  };
+}
 
 // Tailor's suggestion for an always-on version of `plan`: suspend after 4 idle minutes.
 const alwaysOnPlan: Plan = {
@@ -63,21 +91,27 @@ const TASK_QUESTION = { question: { slot: "task", text: "What should the agent a
 const PLAN_REPLY = { text: "Here is a setup that fits.", plan, suggestion: null, state: {} };
 const LAUNCH_BUTTON = { name: "Create agent and do a first run" };
 
+/** What a local backend (mock mode) answers to /v1/status. */
+const LOCAL_STATUS: Status = {
+  mock_mode: true,
+  provider_ready: true,
+  dashboard_url: "https://dashboard.example.test",
+  prices_as_of: "2026-12-05",
+  idle_billing_note: "based on Runta's daily billing, Dec 3-5; not confirmed by Runta",
+  greeting: INTRO,
+  public_demo: null,
+};
+
 beforeEach(() => {
   // jsdom has no real scrolling; the page only needs the function to exist.
   Element.prototype.scrollIntoView = vi.fn();
-  vi.mocked(api.getStatus).mockResolvedValue({
-    mock_mode: true,
-    provider_ready: true,
-    dashboard_url: "https://dashboard.example.test",
-    prices_as_of: "2026-12-05",
-    idle_billing_note: "based on Runta's daily billing, Dec 3-5; not confirmed by Runta",
-    greeting: INTRO,
-  });
+  vi.mocked(api.getStatus).mockResolvedValue(LOCAL_STATUS);
+  polling.intervalMs = 0; // follow a launch without real waits
 });
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.resetAllMocks();
 });
 
@@ -175,7 +209,7 @@ it("starts over with a new task once a plan has been shown", async () => {
 
 it("lets a plan be launched only once", async () => {
   vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
-  vi.mocked(api.launch).mockResolvedValue({ plan, result });
+  vi.mocked(api.startLaunch).mockResolvedValue(launchOf(plan));
   render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
 
   await say("Summarize my inbox. Budget $30.");
@@ -188,12 +222,15 @@ it("lets a plan be launched only once", async () => {
 
   expect(launchButton).toHaveProperty("disabled", true);
   await userEvent.click(launchButton); // a second click does nothing
-  expect(api.launch).toHaveBeenCalledTimes(1);
+  expect(api.startLaunch).toHaveBeenCalledTimes(1);
 });
 
 it("keeps the Launch button off after a failed launch, and only the newest plan can launch", async () => {
   vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
-  vi.mocked(api.launch).mockRejectedValue(new Error("Setup did not finish."));
+  vi.mocked(api.startLaunch).mockResolvedValue(launchOf(plan, { status: "running", result: null }));
+  vi.mocked(api.getLaunch).mockResolvedValue(
+    launchOf(plan, { status: "failed", result: null, error: { code: "runta_unavailable", message: "Setup did not finish.", retryable: true } }),
+  );
   render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
 
   await say("Summarize my inbox. Budget $30.");
@@ -213,7 +250,7 @@ it("fits one suggestion at a time: Accept, then the next, then Fitted and Create
   vi.mocked(api.getPlan)
     .mockResolvedValueOnce({ plan: suggestedPlan, suggestion: SECOND_SUGGESTION })
     .mockResolvedValueOnce({ plan: suggestedPlan, suggestion: null });
-  vi.mocked(api.launch).mockResolvedValue({ plan: suggestedPlan, result });
+  vi.mocked(api.startLaunch).mockResolvedValue(launchOf(suggestedPlan));
   const onCreated = vi.fn();
   render(<Tailor onExit={vi.fn()} onCreated={onCreated} />);
 
@@ -237,7 +274,8 @@ it("fits one suggestion at a time: Accept, then the next, then Fitted and Create
   await screen.findByText(/1 change accepted/);
 
   await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
-  expect(api.launch).toHaveBeenCalledWith(suggestedPlan.fields);
+  // A fresh Idempotency-Key, and no access code: not the public demo.
+  expect(api.startLaunch).toHaveBeenCalledWith(suggestedPlan.fields, expect.any(String), undefined);
   await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ agentId: "agent-1", plan: suggestedPlan }));
 });
 
@@ -255,7 +293,7 @@ it("recomputes the plan when the user changes a setting, and launches the new on
   vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
   const twiceADay = { ...plan, fields: { ...plan.fields, runs_per_day: 2, runs_per_day_is_default: false } };
   vi.mocked(api.getPlan).mockResolvedValue({ plan: twiceADay, suggestion: null });
-  vi.mocked(api.launch).mockResolvedValue({ plan: twiceADay, result });
+  vi.mocked(api.startLaunch).mockResolvedValue(launchOf(twiceADay));
   render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
 
   await say("Summarize my inbox. Budget $30.");
@@ -272,7 +310,7 @@ it("recomputes the plan when the user changes a setting, and launches the new on
   expect(vi.mocked(Element.prototype.scrollIntoView).mock.calls.length).toBe(scrollsBefore);
 
   await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
-  expect(api.launch).toHaveBeenCalledWith(twiceADay.fields);
+  expect(api.startLaunch).toHaveBeenCalledWith(twiceADay.fields, expect.any(String), undefined);
 });
 
 it("keeps every change when the user changes a second setting before the first is recomputed", async () => {
@@ -304,4 +342,177 @@ it("scrolls a new plan card's top into view, where the price is", async () => {
   const lastTarget = scrolled.contexts[scrolled.contexts.length - 1] as Element;
   expect(lastTarget.classList.contains("card")).toBe(true);
   expect(scrolled.calls.at(-1)?.[0]).toMatchObject({ block: "start" });
+});
+
+// ----- The public demo (Vercel + Cloud Run) -----
+
+const PUBLIC_DEMO: PublicDemoStatus = { launch_enabled: true, launches_left: 3, delete_after_minutes: 30 };
+
+/** A refused request, as api.ts throws it. */
+function refused(code: string, message: string, status: number): Error {
+  return new api.ApiRequestError({ code, message, retryable: false }, status);
+}
+
+/** Opens Tailor as the public demo, and gets a plan card on the page. */
+async function publicDemoWithPlan(publicDemo = PUBLIC_DEMO) {
+  vi.mocked(api.getStatus).mockResolvedValue({ ...LOCAL_STATUS, mock_mode: false, public_demo: publicDemo });
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
+  render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
+  await say("Summarize my inbox. Budget $30.");
+  await screen.findByText("Your plan");
+}
+
+it("on the public demo, Create needs the access code and sends it", async () => {
+  vi.mocked(api.startLaunch).mockResolvedValue(launchOf(plan, { deletes_at: "2026-12-07T12:30:00Z" }));
+  await publicDemoWithPlan();
+
+  expect(screen.getByText(/deleted automatically 30 minutes after/)).toBeTruthy();
+  // No code box on the card: Create opens a pop-up that asks for it.
+  expect(screen.queryByLabelText("Access code")).toBeNull();
+  await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
+  const dialog = screen.getByRole("dialog");
+  expect(screen.getByRole("button", { name: "Create agent" })).toHaveProperty("disabled", true);
+  await userEvent.type(screen.getByLabelText("Access code"), "open-sesame{Enter}");
+
+  expect(dialog.isConnected).toBe(false); // the pop-up closed
+  expect(api.startLaunch).toHaveBeenCalledWith(plan.fields, expect.any(String), "open-sesame");
+  // The result says when the agent goes away.
+  expect(await screen.findByText(/Demo agent agent-1 will be deleted automatically at/)).toBeTruthy();
+});
+
+it("on the public demo, a wrong access code can be corrected without starting over", async () => {
+  vi.mocked(api.startLaunch)
+    .mockRejectedValueOnce(refused("access_code_invalid", "That access code is not right.", 401))
+    .mockResolvedValueOnce(launchOf(plan, { deletes_at: "2026-12-07T12:30:00Z" }));
+  await publicDemoWithPlan();
+
+  await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
+  await userEvent.type(screen.getByLabelText("Access code"), "wrong");
+  await userEvent.click(screen.getByRole("button", { name: "Create agent" }));
+  await screen.findByText("That access code is not right.");
+
+  // Nothing was created, so the same plan can still be launched.
+  await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
+  await userEvent.type(screen.getByLabelText("Access code"), "open-sesame{Enter}");
+  expect(api.startLaunch).toHaveBeenLastCalledWith(plan.fields, expect.any(String), "open-sesame");
+});
+
+it("on the public demo, Cancel or Escape closes the pop-up without creating anything", async () => {
+  await publicDemoWithPlan();
+
+  await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
+  await userEvent.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(api.startLaunch).not.toHaveBeenCalled();
+});
+
+it("on the public demo, Create is off when the demo is out of launches", async () => {
+  await publicDemoWithPlan({ ...PUBLIC_DEMO, launches_left: 0 });
+
+  expect(screen.getByRole("button", LAUNCH_BUTTON)).toHaveProperty("disabled", true);
+  expect(screen.getByText(/as many agents as it may for now/)).toBeTruthy();
+});
+
+// ----- Following a launch in the background -----
+
+it("shows each step of a running launch, then the result", async () => {
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
+  vi.mocked(api.startLaunch).mockResolvedValue(launchOf(plan, { status: "running", step: null, result: null }));
+  let finish = () => {};
+  vi.mocked(api.getLaunch)
+    .mockResolvedValueOnce(launchOf(plan, { status: "running", step: "first_run", result: null }))
+    .mockReturnValueOnce(new Promise((resolve) => (finish = () => resolve(launchOf(plan)))));
+  render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
+
+  await say("Summarize my inbox. Budget $30.");
+  await userEvent.click(await screen.findByRole("button", LAUNCH_BUTTON));
+  await screen.findByText("Step 4 of 5: Doing one sample run…");
+  // While it runs, the launch is remembered, so a reload can pick it up.
+  expect(localStorage.getItem("tailor.runningLaunch")).toBe("launch-1");
+
+  finish();
+  await screen.findByText("This run used 15.0% fewer tokens");
+  expect(localStorage.getItem("tailor.runningLaunch")).toBeNull();
+});
+
+it("after a reload, picks up the launch that was running and shows its result", async () => {
+  localStorage.setItem("tailor.runningLaunch", "launch-1");
+  vi.mocked(api.getLaunch).mockResolvedValue(launchOf(plan));
+  render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
+
+  await screen.findByText("This run used 15.0% fewer tokens");
+  expect(api.getLaunch).toHaveBeenCalledWith("launch-1");
+  expect(api.startLaunch).not.toHaveBeenCalled();
+});
+
+it("asks again with the same key when the answer to Create is lost, so no second agent is made", async () => {
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
+  vi.mocked(api.startLaunch)
+    .mockRejectedValueOnce(new TypeError("Failed to fetch")) // the network blinked
+    .mockResolvedValueOnce(launchOf(plan));
+  render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
+
+  await say("Summarize my inbox. Budget $30.");
+  await userEvent.click(await screen.findByRole("button", LAUNCH_BUTTON));
+  await screen.findByText("This run used 15.0% fewer tokens");
+
+  const keys = vi.mocked(api.startLaunch).mock.calls.map((call) => call[1]);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+});
+
+it("after a refused Create, the same plan keeps its key and the status is read again", async () => {
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
+  vi.mocked(api.startLaunch)
+    .mockRejectedValueOnce(new api.ApiRequestError({ code: "rate_limited", message: "Too many requests.", retryable: true }, 429))
+    .mockResolvedValueOnce(launchOf(plan));
+  render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
+
+  await say("Summarize my inbox. Budget $30.");
+  await userEvent.click(await screen.findByRole("button", LAUNCH_BUTTON));
+  await screen.findByText("Too many requests.");
+  expect(api.startLaunch).toHaveBeenCalledTimes(1); // a clear refusal is not retried by itself
+  await waitFor(() => expect(api.getStatus).toHaveBeenCalledTimes(2));
+
+  await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
+  const keys = vi.mocked(api.startLaunch).mock.calls.map((call) => call[1]);
+  expect(keys[1]).toBe(keys[0]);
+});
+
+it("after a reload, a blinking network does not lose the running launch", async () => {
+  localStorage.setItem("tailor.runningLaunch", "launch-1");
+  vi.mocked(api.getLaunch).mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce(launchOf(plan));
+  render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
+
+  await screen.findByText("This run used 15.0% fewer tokens");
+  expect(api.getLaunch).toHaveBeenCalledTimes(2);
+});
+
+it("a launch that ended long before this visit is not shown again", async () => {
+  localStorage.setItem("tailor.runningLaunch", "launch-1");
+  const onCreated = vi.fn();
+  vi.mocked(api.getLaunch).mockResolvedValue(launchOf(plan, { updated_at: "2026-12-01T00:00:00Z" }));
+  render(<Tailor onExit={vi.fn()} onCreated={onCreated} />);
+
+  await waitFor(() => expect(localStorage.getItem("tailor.runningLaunch")).toBeNull());
+  expect(screen.queryByText("This run used 15.0% fewer tokens")).toBeNull();
+  expect(onCreated).not.toHaveBeenCalled();
+});
+
+it("picks up a remembered launch once, even in React's strict mode", async () => {
+  localStorage.setItem("tailor.runningLaunch", "launch-1");
+  const onCreated = vi.fn();
+  vi.mocked(api.getLaunch).mockResolvedValue(launchOf(plan));
+  render(
+    <StrictMode>
+      <Tailor onExit={vi.fn()} onCreated={onCreated} />
+    </StrictMode>,
+  );
+
+  await screen.findByText("This run used 15.0% fewer tokens");
+  expect(onCreated).toHaveBeenCalledTimes(1);
 });

@@ -21,7 +21,7 @@ def is_addressed_to_localhost(request: Request) -> bool:
     return hostname in ("localhost", "127.0.0.1")
 
 
-def is_from_our_page(request: Request) -> bool:
+def is_from_our_page(request: Request, allowed_origin: str | None = None) -> bool:
     """True when an API request comes from our own page.
 
     Non-browser tools such as curl or the tests send none of these headers and
@@ -30,13 +30,23 @@ def is_from_our_page(request: Request) -> bool:
       was started by another site.
     - Cross-site POSTs carry an Origin header; it must be our own address.
     - A plain HTML form cannot send JSON, so POSTs must be JSON.
+
+    The public deploy serves the page from Vercel and this API from Cloud Run, two
+    different sites. There `allowed_origin` is the Vercel address: requests from
+    that one other site are allowed, and from no other.
     """
+    origin = request.headers.get("origin")
+    from_allowed_site = allowed_origin is not None and origin == allowed_origin
+
     site = request.headers.get("sec-fetch-site")
-    if site is not None and site != "same-origin":
+    if site is not None and site != "same-origin" and not from_allowed_site:
         return False
 
-    origin = request.headers.get("origin")
-    if origin is not None and origin != f"http://{request.headers.get('host')}":
+    # Our own address, by either scheme: Cloud Run serves https, and its /v1/docs page
+    # sends that as its Origin (the server itself only sees plain http behind Google).
+    host = request.headers.get("host")
+    own_origins = {f"http://{host}", f"https://{host}"}
+    if origin is not None and origin not in own_origins and not from_allowed_site:
         return False
 
     if request.method == "POST":
