@@ -13,6 +13,7 @@ import { MessageList } from "./components/MessageList";
 import { ProviderMissing } from "./components/ProviderMissing";
 import type { LaunchChoices } from "./components/LaunchDialog";
 import { buildReport } from "./format";
+import { clearChat, loadChat, saveChat } from "./savedChat";
 import {
   endedLongAgo,
   followLaunch,
@@ -42,14 +43,16 @@ interface Props {
 }
 
 export function Tailor({ onExit, onCreated }: Props) {
+  // The conversation as it was before a reload, if any (savedChat.ts).
+  const [saved] = useState(loadChat);
   const [status, setStatus] = useState<Status | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[]>(saved?.messages ?? []);
   // What the chat knows so far. The backend keeps no conversation, so the page does.
-  const [chatState, setChatState] = useState<ChatState>(EMPTY_CHAT);
+  const [chatState, setChatState] = useState<ChatState>(saved?.chatState ?? EMPTY_CHAT);
   // True while the last question was "what should the agent do?": the example tasks
   // are shown again, so there is something to click.
-  const [askingForTask, setAskingForTask] = useState(false);
+  const [askingForTask, setAskingForTask] = useState(saved?.askingForTask ?? false);
   // True after "Configure manually", which only explains that it is not built.
   const [manualNoteShown, setManualNoteShown] = useState(false);
   // Shown as the last line of the chat while we wait for the backend. While it is
@@ -58,20 +61,40 @@ export function Tailor({ onExit, onCreated }: Props) {
   const [busyText, setBusyText] = useState<string | null>(null);
   // Only the newest plan can be launched, and only once: every launch can create a
   // billable agent. (The backend also refuses a second launch while one is running.)
-  const [launchablePlanId, setLaunchablePlanId] = useState<number | null>(null);
+  const [launchablePlanId, setLaunchablePlanId] = useState<number | null>(saved?.launchablePlanId ?? null);
   // True for a few seconds after a successful first run: the celebration.
   const [showConfetti, setShowConfetti] = useState(false);
   const hideConfetti = useCallback(() => setShowConfetti(false), []);
-  const nextId = useRef(1);
+  const nextId = useRef(saved?.nextId ?? 1);
   // True once the greeting has been shown, so it is not repeated.
-  const hasGreeted = useRef(false);
+  const hasGreeted = useRef(saved?.greeted ?? false);
   // Counts plan recomputes, so an older answer that arrives late cannot overwrite a newer one.
   const latestRecompute = useRef(0);
   // One Idempotency-Key per plan card and settings, so pressing Create again for the
   // same plan (after a lost answer) asks for the same launch, never a second agent.
-  const launchKeys = useRef(new Map<string, string>());
+  const launchKeys = useRef(new Map<string, string>(saved?.launchKeys ?? []));
   // The repo link last sent for each plan, shown again if Create is pressed again.
-  const [lastRepoUrls, setLastRepoUrls] = useState<Record<number, string>>({});
+  const [lastRepoUrls, setLastRepoUrls] = useState<Record<number, string>>(saved?.lastRepoUrls ?? {});
+
+  // Keep the conversation in the tab after every change, so a reload brings it back.
+  useEffect(() => {
+    saveChat({
+      messages,
+      chatState,
+      askingForTask,
+      launchablePlanId,
+      nextId: nextId.current,
+      greeted: hasGreeted.current,
+      lastRepoUrls,
+      launchKeys: [...launchKeys.current],
+    });
+  }, [messages, chatState, askingForTask, launchablePlanId, lastRepoUrls]);
+
+  /** Back to the dashboard: the conversation is over, so the next visit starts fresh. */
+  function exit() {
+    clearChat();
+    onExit();
+  }
   // True once a launch left running by an earlier visit has been picked up.
   const hasResumed = useRef(false);
 
@@ -283,7 +306,7 @@ export function Tailor({ onExit, onCreated }: Props) {
         </span>
         {/* Leaves this onboarding step, back to the (mock) dashboard it was opened from. */}
         {/* Not while a request is running: leaving mid-launch would lose the result. */}
-        <button type="button" className="square exit" disabled={isBusy} onClick={onExit}>
+        <button type="button" className="square exit" disabled={isBusy} onClick={exit}>
           Exit to dashboard
         </button>
       </header>
@@ -331,6 +354,7 @@ export function Tailor({ onExit, onCreated }: Props) {
         {status && (
           <MessageList
             messages={messages}
+            restoredUpTo={saved?.nextId ?? 0}
             busyText={busyText}
             status={status}
             launchablePlanId={isBusy ? null : launchablePlanId}
@@ -342,7 +366,7 @@ export function Tailor({ onExit, onCreated }: Props) {
             onLaunch={handleLaunch}
             lastRepoUrls={lastRepoUrls}
             onShare={handleShare}
-            onBackToDashboard={onExit}
+            onBackToDashboard={exit}
           />
         )}
       </main>

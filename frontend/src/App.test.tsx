@@ -26,6 +26,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.location.hash = ""; // each test starts on the dashboard, as a fresh visit does
+  sessionStorage.clear();
   vi.resetAllMocks();
 });
 
@@ -105,4 +107,20 @@ it("lists a runtime Tailor created, with its estimate and a budget alert that Ru
   screen.getByText("Shut down after each run");
   screen.getByText("$10.00 (Tailor's warning, not enforced by Runta)");
   expect(screen.queryByText("No runtimes yet.")).toBeNull();
+});
+
+it("remembers Tailor in the address, so a reload stays in Tailor", async () => {
+  window.location.hash = "";
+  render(<App />);
+  await userEvent.click(screen.getByRole("button", { name: "+ New runtime" }));
+  expect(window.location.hash).toBe("#tailor");
+
+  // A reload: the page starts again from the address.
+  cleanup();
+  render(<App />);
+  expect(await screen.findByText("Set up an agent that fits your budget.")).toBeTruthy();
+
+  await userEvent.click(screen.getByRole("button", { name: "Exit to dashboard" }));
+  expect(window.location.hash).toBe("");
+  screen.getByText(/Mock dashboard \(prototype\)/);
 });

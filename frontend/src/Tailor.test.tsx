@@ -119,6 +119,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  sessionStorage.clear(); // the saved conversation (savedChat.ts)
   vi.resetAllMocks();
 });
 
@@ -160,7 +161,7 @@ it("does not repeat the introduction, and shows the examples again when asked fo
   await screen.findByText(INTRO);
   await say("Hi");
   await screen.findByText("What should the agent actually do?");
-  expect(screen.getAllByText(INTRO)).toHaveLength(1);
+  expect(screen.getAllByText(INTRO)).toHaveLength(1); // brought back at once, not typed again
   screen.getByRole("button", { name: "Small scraping script" }); // one click away
 });
 
@@ -583,4 +584,42 @@ it("counts a frequency lowered in the chat as an accepted change on the card", a
 
   await say("Build a weather forecast system that updates 1000 times a day. 24 should be good. $30");
   expect(await screen.findByText(/1 change accepted \(1000 → 24 runs\/day\)/)).toBeTruthy();
+});
+
+// ----- A reload keeps the conversation -----
+
+it("brings the conversation back after a reload, and Exit clears it", async () => {
+  vi.mocked(api.sendChat).mockResolvedValueOnce(BUDGET_QUESTION).mockResolvedValueOnce(PLAN_REPLY);
+  const onExit = vi.fn();
+  render(<Tailor onExit={onExit} onCreated={vi.fn()} />);
+  await say("Summarize my inbox");
+  await screen.findByText("What is your monthly budget?");
+
+  // A reload: the component starts again from what the tab kept.
+  cleanup();
+  render(<Tailor onExit={onExit} onCreated={vi.fn()} />);
+  expect(await screen.findByText("Summarize my inbox")).toBeTruthy();
+  await screen.findByText("What is your monthly budget?");
+  // The chat goes on from where it was: the state from the last reply is sent back.
+  await say("about 30");
+  expect(api.sendChat).toHaveBeenLastCalledWith("about 30", { asked: 1 });
+  await screen.findByText("Your plan");
+  // Not greeted a second time.
+  expect(screen.getAllByText(INTRO)).toHaveLength(1); // brought back at once, not typed again
+
+  // The plan card survives a reload too, and can still be launched.
+  cleanup();
+  render(<Tailor onExit={onExit} onCreated={vi.fn()} />);
+  expect(await screen.findByText("Your plan")).toBeTruthy();
+  expect(screen.getByRole("button", LAUNCH_BUTTON)).toHaveProperty("disabled", false);
+
+  await userEvent.click(screen.getByRole("button", { name: "Exit to dashboard" }));
+  expect(onExit).toHaveBeenCalled();
+  expect(sessionStorage.getItem("tailor.chat")).toBeNull();
+});
+
+it("ignores a saved conversation it cannot read", async () => {
+  sessionStorage.setItem("tailor.chat", "{not json");
+  render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
+  expect(await screen.findByText(INTRO)).toBeTruthy();
 });

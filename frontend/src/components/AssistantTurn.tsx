@@ -13,10 +13,11 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 }
 
-export function AssistantTurn({ text }: { text: string }) {
+/** `instant`: show the whole text at once, for a line brought back after a reload. */
+export function AssistantTurn({ text, instant = false }: { text: string; instant?: boolean }) {
   // How many characters are visible so far. Starts at 0 once, when the message is
   // added, so older messages are not typed again when the page re-renders.
-  const [shownChars, setShownChars] = useState(() => (prefersReducedMotion() ? text.length : 0));
+  const [shownChars, setShownChars] = useState(() => (instant || prefersReducedMotion() ? text.length : 0));
   const isDone = shownChars >= text.length;
 
   useEffect(() => {

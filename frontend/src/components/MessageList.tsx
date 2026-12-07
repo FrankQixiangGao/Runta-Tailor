@@ -21,6 +21,8 @@ interface Props {
   onAnswer: (planId: number, accepted: boolean) => void;
   /** What the pop-up after Create collected: the access code (public demo) and an optional repo link. */
   onLaunch: (planId: number, plan: Plan, choices: LaunchChoices) => void;
+  /** Messages with a smaller id were brought back after a reload (savedChat.ts). */
+  restoredUpTo: number;
   /** The repo link last sent for each plan, by plan id. */
   lastRepoUrls: Record<number, string>;
   onShare: (plan: Plan, result: LaunchResult) => void;
@@ -83,7 +85,8 @@ export function MessageList(props: Props) {
           case "report":
             return <ReportCard key={message.id} text={message.text} />;
           case "assistant":
-            return <AssistantTurn key={message.id} text={message.text} />;
+            // A line from before a reload appears at once instead of being typed again.
+            return <AssistantTurn key={message.id} text={message.text} instant={message.id < props.restoredUpTo} />;
           default:
             // "user" or "error": a line of text styled by its kind.
             return (
