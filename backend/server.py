@@ -49,9 +49,9 @@ class Settings:
     public_deploy: bool
 
 
-# The public demo's launch limits. Frank chose them on 2026-12-07. (The chat and
+# The public demo's launch limits. Frank chose them on 2026-12-07; 15 a day so others can try it. (The chat and
 # access-code rate limits are in public_deploy_config: each RateLimit keeps its own counters.)
-PUBLIC_CAPS = Caps(per_day=3, total=10)
+PUBLIC_CAPS = Caps(per_day=15, total=50)
 PUBLIC_DELETE_AFTER = timedelta(minutes=30)
 
 
@@ -134,6 +134,8 @@ def mock_config(settings: Settings) -> AppConfig:
         mock_mode=True,
         create_runta=lambda: MockRunta(has_provider=has_provider),
         extract=mock_extract,
+        # No network in mock mode: any well-formed repo link is taken as it is.
+        check_repo=lambda repo: repo,
         timing=MOCK_TIMING,
         dashboard_url=settings.runta_dashboard_url,
     )

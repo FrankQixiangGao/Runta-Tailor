@@ -180,7 +180,9 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
 a { color: var(--accent); }
 dl { display: grid; grid-template-columns: 210px 1fr; gap: 8px 16px; margin: 0; }
 dt { color: var(--muted); }
-dd { margin: 0; }
+/* min-width 0: a grid cell may shrink below its content, so a wide control cannot push
+   the page wider than the screen. */
+dd { margin: 0; min-width: 0; }
 .savings {
   font-size: 2.1rem;
   font-weight: 800;
@@ -298,6 +300,7 @@ input[type="number"] {
   padding: 4px 8px;
 }
 input[type="number"] { width: 110px; }
+select { max-width: 100%; }
 select:focus-visible,
 input[type="number"]:focus-visible { outline: 2px solid var(--accent); }
 input[aria-invalid="true"] { border-color: var(--red); }
@@ -337,6 +340,7 @@ input[aria-invalid="true"] { border-color: var(--red); }
 }
 .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 40px var(--accent-glow); }
 .composer-box textarea {
+  min-width: 0;
   border: 0;
   background: transparent;
   padding: 8px 0;
@@ -355,11 +359,23 @@ input[aria-invalid="true"] { border-color: var(--red); }
 [hidden] { display: none !important; }
 
 @media (max-width: 560px) {
+  /* A phone: labels go above their fields, and nothing may be wider than the screen. */
   h1 { font-size: 1.9rem; }
-  dl { grid-template-columns: 1fr; gap: 2px; }
+  dl,
+  .fields,
+  .details dl { grid-template-columns: 1fr; gap: 2px; }
   dd { margin-bottom: 8px; }
   .savings { font-size: 1.6rem; }
+  .price { font-size: 1.9rem; }
   .pill { display: none; }
+  .card { padding: 18px 16px; }
+  .banner { margin: 0 16px; font-size: 0.85rem; }
+  .welcome { margin: 4vh 0 16px; }
+  /* The example tasks scroll sideways in one row instead of taking three lines. */
+  .examples { flex-wrap: nowrap; overflow-x: auto; }
+  .chip { white-space: nowrap; flex-shrink: 0; }
+  .composer { padding: 8px 12px 12px; }
+  .modal-buttons { flex-wrap: wrap; }
 }
 
 /* ----- Confetti (components/Confetti.tsx): shown once when the first run succeeds ----- */
@@ -471,11 +487,19 @@ input[aria-invalid="true"] { border-color: var(--red); }
 .dash-empty p { margin: 0 0 10px; color: var(--soft); }
 .dash-empty button.link { font-family: var(--mono); font-size: 1rem; }
 @media (max-width: 720px) {
-  /* A phone: the menu goes above the page instead of beside it. */
+  /* A phone: the menu becomes one row above the page, scrolling sideways if needed,
+     so "+ New runtime" is on the first screen. */
   .dashboard { flex-direction: column; }
-  .dash-sidebar { width: auto; border-right: 0; border-bottom: 1px solid var(--dash-border); }
-  .dash-main { padding: 20px; }
+  .dash-sidebar { width: auto; padding: 12px; border-right: 0; border-bottom: 1px solid var(--dash-border); }
+  .dash-sidebar .wordmark { padding: 0 4px 10px; }
+  .dash-nav { display: flex; gap: 4px; overflow-x: auto; }
+  /* relative: keeps each item's hidden screen-reader text inside the scrolling row. */
+  .dash-nav li { position: relative; white-space: nowrap; padding: 6px 10px; }
+  .dash-account { margin-top: 10px; flex-direction: row; gap: 8px; align-items: baseline; padding: 6px 10px; }
+  .dash-main { padding: 16px; min-width: 0; }
+  .dash-header { flex-wrap: wrap; }
 }
+.dash-table-wrap { position: relative; overflow-x: auto; }
 .dash-table { width: 100%; border-collapse: collapse; background: var(--dash-panel); border: 1px solid var(--dash-border); font-size: 0.88rem; }
 .dash-table th { text-align: left; font-weight: 400; color: var(--muted); padding: 12px 16px; border-bottom: 1px solid var(--dash-border); }
 .dash-table td { padding: 14px 16px; }
@@ -491,7 +515,8 @@ input[aria-invalid="true"] { border-color: var(--red); }
   background: rgba(0, 0, 0, 0.7);
 }
 .modal { width: min(420px, 100%); margin: 0; }
-.modal input[type="password"] {
+.modal input[type="password"],
+.modal input[type="text"] {
   width: 100%;
   box-sizing: border-box;
   font: inherit;
@@ -502,5 +527,9 @@ input[aria-invalid="true"] { border-color: var(--red); }
   padding: 8px 10px;
   margin: 4px 0 16px;
 }
-.modal input[type="password"]:focus-visible { outline: 2px solid var(--accent); }
+.modal input[type="password"]:focus-visible,
+.modal input[type="text"]:focus-visible { outline: 2px solid var(--accent); }
+.modal-field { display: block; font-size: 0.92em; margin-top: 4px; }
+.modal-hint { font-size: 0.85em; margin: -10px 0 14px; }
 .modal-buttons { display: flex; justify-content: flex-end; gap: 10px; }
+.agent-answer { white-space: pre-wrap; }

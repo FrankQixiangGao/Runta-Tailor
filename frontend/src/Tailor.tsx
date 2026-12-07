@@ -11,6 +11,7 @@ import { Composer } from "./components/Composer";
 import { Confetti } from "./components/Confetti";
 import { MessageList } from "./components/MessageList";
 import { ProviderMissing } from "./components/ProviderMissing";
+import type { LaunchChoices } from "./components/LaunchDialog";
 import { buildReport } from "./format";
 import {
   endedLongAgo,
@@ -69,6 +70,8 @@ export function Tailor({ onExit, onCreated }: Props) {
   // One Idempotency-Key per plan card and settings, so pressing Create again for the
   // same plan (after a lost answer) asks for the same launch, never a second agent.
   const launchKeys = useRef(new Map<string, string>());
+  // The repo link last sent for each plan, shown again if Create is pressed again.
+  const [lastRepoUrls, setLastRepoUrls] = useState<Record<number, string>>({});
   // True once a launch left running by an earlier visit has been picked up.
   const hasResumed = useRef(false);
 
@@ -187,15 +190,18 @@ export function Tailor({ onExit, onCreated }: Props) {
 
   // Step 2: create the agent and do the first run. The backend does it in the
   // background (one to six minutes in live mode); the page follows its steps.
-  async function handleLaunch(planId: number, plan: Plan, accessCode?: string) {
+  async function handleLaunch(planId: number, plan: Plan, { accessCode, repoUrl }: LaunchChoices) {
     setLaunchablePlanId(null); // one plan, one launch
     setBusyText(stepText(null));
-    const settings = `${planId}:${JSON.stringify(plan.fields)}`;
+    setLastRepoUrls((previous) => ({ ...previous, [planId]: repoUrl ?? "" }));
+    // The same repo however it was typed (case, a trailing "/" or ".git"), like the server.
+    const repoKey = (repoUrl ?? "").trim().toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "");
+    const settings = `${planId}:${JSON.stringify(plan.fields)}:${repoKey}`;
     const key = launchKeys.current.get(settings) ?? crypto.randomUUID();
     launchKeys.current.set(settings, key);
     let started: Launch;
     try {
-      started = await startLaunch(() => api.startLaunch(plan.fields, key, accessCode));
+      started = await startLaunch(() => api.startLaunch(plan.fields, key, accessCode, repoUrl));
     } catch (error) {
       addMessage({
         kind: "error",
@@ -227,7 +233,13 @@ export function Tailor({ onExit, onCreated }: Props) {
         // Found in the browser long after it ended: old news, not a new result.
       } else if (ended.status === "succeeded" && ended.result) {
         addMessage({ kind: "assistant", text: "Your agent is set up and the first run is done." });
-        addMessage({ kind: "result", plan: ended.plan, result: ended.result, deletesAt: ended.deletes_at });
+        addMessage({
+          kind: "result",
+          plan: ended.plan,
+          result: ended.result,
+          deletesAt: ended.deletes_at,
+          repo: ended.repo,
+        });
         setShowConfetti(true);
         onCreated({ agentId: ended.result.agent_id, plan: ended.plan });
       } else {
@@ -287,7 +299,8 @@ export function Tailor({ onExit, onCreated }: Props) {
       {status?.public_demo && (
         <p className="banner">
           PUBLIC DEMO: the chat and the plan are open to everyone. Creating an agent is real (it runs in Runta), needs
-          an access code, and the agent is deleted {status.public_demo.delete_after_minutes} minutes later.
+          an access code, and the agent shuts down after {status.public_demo.shutdown_after_minutes} minutes and is
+          deleted after {status.public_demo.delete_after_minutes}.
         </p>
       )}
 
@@ -327,6 +340,7 @@ export function Tailor({ onExit, onCreated }: Props) {
             }}
             onAnswer={handleAnswer}
             onLaunch={handleLaunch}
+            lastRepoUrls={lastRepoUrls}
             onShare={handleShare}
             onBackToDashboard={onExit}
           />

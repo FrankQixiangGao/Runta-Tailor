@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol
+from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel
@@ -31,11 +32,12 @@ class RuntaApi(Protocol):
     def delete_agent(self, agent_id: str) -> None: ...
 
 
-# The first run uses this fixed sample task, not the user's own text.
+# The first run uses this fixed sample task, not the user's own text, unless the
+# visitor gave a public GitHub repo (then repos.py's fixed task on that repo).
 # Why: it is short, safe, costs little, and prints a JSON list, which is the kind
 # of output Runta's token saving works on. It is the same prompt the API test used.
-# The user's description is never sent to the agent, so it cannot make the agent
-# do anything unexpected.
+# The user's description is never sent to the agent. (A visitor's repo is: see
+# repos.py for what that does and does not guard against.)
 SAMPLE_RUN_PROMPT = """Run this exact shell command once:
 
 python3 -c 'import json; print(json.dumps([{"id": i, "name": "item", "status": "ok", "path": "/var/log/app/service.log"} for i in range(200)]))'
@@ -80,6 +82,9 @@ class LaunchResult(BaseModel):
     savings: Savings | None  # None when Runta listed no savings, or reading them failed
     # True when the run succeeded but the savings could not be read from Runta.
     savings_read_failed: bool
+    # The agent's reply to the first run, as Runta reports it (the run's `result`).
+    # For a visitor's repo it is the summary. Model-written text: shown as plain text.
+    answer: str | None = None
 
 
 class NoModelProviderError(Exception):
@@ -118,14 +123,22 @@ def launch(
     timing: Timing,
     on_created: Callable[[str], None] = lambda agent_id: None,
     on_step: Callable[[Step], None] = lambda step: None,
+    policy_overrides: dict | None = None,
+    prompt: str = SAMPLE_RUN_PROMPT,
+    allowed_hosts: list[str] | None = None,
 ) -> LaunchResult:
-    """Creates an agent, applies the budget policy, does one sample run and reads
-    the token savings.
+    """Creates an agent, applies the budget policy, does one first run (`prompt`)
+    and reads the token savings.
 
     `on_created` is told the agent id as soon as Runta confirms the agent. The
     public demo uses it to write the agent down for deletion before anything else
     can go wrong (see ledger.py). `on_step` is told each step as it starts, so the
-    page can show progress."""
+    page can show progress. `policy_overrides` replace or add runtime policies in
+    step 4: the public demo uses it to have Runta shut down and delete its agents.
+    `prompt` is the first run's task: the fixed sample, or the task for a visitor's
+    repo (repos.py). `allowed_hosts`, when given, locks the runtime's network to
+    those hosts plus the model provider's own host (which the agent needs to think):
+    used for a visitor's repo."""
     # 1. An agent needs a model provider, and the API cannot create one.
     providers = api.list_model_providers()
     if not providers:
@@ -174,12 +187,14 @@ def launch(
                     "search_results_enabled": True,
                     "git_diff_enabled": True,
                 },
+                **(policy_overrides or {}),
+                **_network_lock(allowed_hosts, providers[0]),
             },
         )
 
         # 5. One run, then wait for it to end.
         on_step("first_run")
-        run = api.create_run(agent_id, SAMPLE_RUN_PROMPT)
+        run = api.create_run(agent_id, prompt)
         finished = _poll_until(
             read=lambda: api.get_run(agent_id, run["id"]),
             is_done=lambda r: r["status"] not in ("queued", "running"),
@@ -211,6 +226,7 @@ def launch(
         applied_auto_shutdown_policy=patched["auto_shutdown_policy"],
         savings=savings,
         savings_read_failed=savings_read_failed,
+        answer=_answer(finished),
     )
 
 
@@ -290,3 +306,33 @@ def _safe_reason(error: Exception) -> str:
     if isinstance(error, httpx.HTTPError):
         return "Could not reach Runta."
     return "An unexpected error happened."
+
+
+MAX_ANSWER_CHARS = 600
+
+
+def _answer(finished_run: dict) -> str | None:
+    """The run's final reply, as Runta's docs say to read it (the completed run's
+    `result`), cut to a length the page can show. None if there is none."""
+    result = finished_run.get("result")
+    if isinstance(result, dict):  # the shape is not documented: accept text or {"text": ...}
+        result = result.get("text")
+    if not isinstance(result, str) or not result.strip():
+        return None
+    return result.strip()[:MAX_ANSWER_CHARS]
+
+
+def _network_lock(allowed_hosts: list[str] | None, provider: dict) -> dict:
+    """An egress allowlist: `allowed_hosts` plus the model provider's host, or nothing.
+
+    Checked live on 2026-12-07: with only GitHub's hosts allowed, the run failed at
+    once ("403 egress host not allowed"); adding the provider's host
+    (api.anthropic.com) let the agent work, reach GitHub, and not reach other sites.
+    """
+    if not allowed_hosts:
+        return {}
+    hosts = set(allowed_hosts)
+    provider_host = urlparse(provider.get("base_url") or "").hostname
+    if provider_host:
+        hosts.add(provider_host)
+    return {"egress_policy": {"mode": "allowlist", "allowed_hosts": sorted(hosts)}}

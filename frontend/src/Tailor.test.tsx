@@ -28,7 +28,7 @@ vi.mock("./api", async (importOriginal) => {
 configure({ defaultIgnore: "script, style, .untyped" });
 
 const plan: Plan = {
-  fields: { task_size: "S", usage: "test", budget_usd: 30, runs_per_day: 1, runs_per_day_is_default: true, task_kind: "other", needs_state: false, needs_state_is_assumed: false, quick_suspend: false, needs_credentials: false, target_domains: [] },
+  fields: { task_size: "S", usage: "test", budget_usd: 30, runs_per_day: 1, runs_per_day_is_default: true, runs_per_day_confirmed: false, runs_per_day_lowered_from: null, task_kind: "other", quick_suspend: false, needs_credentials: false, target_domains: [] },
   vcpus: 2,
   memory_mib: 1024,
   disk_gib: 32,
@@ -44,6 +44,7 @@ const result: LaunchResult = {
   applied_auto_shutdown_policy: plan.auto_shutdown_policy,
   savings: { tokens_before: 1000, saved_tokens: 150, percent: 15, compressed_requests: 1 },
   savings_read_failed: false,
+  answer: null,
 };
 
 /** A launch as GET /v1/launches/{id} returns it: succeeded, unless `changes` say otherwise. */
@@ -57,6 +58,7 @@ function launchOf(launchedPlan: Plan, changes: Partial<Launch> = {}): Launch {
     error: null,
     agent_id: result.agent_id,
     deletes_at: null,
+    repo: null,
     updated_at: new Date().toISOString(),
     ...changes,
   };
@@ -90,6 +92,11 @@ const BUDGET_QUESTION = { question: { slot: "budget_usd", text: "What is your mo
 const TASK_QUESTION = { question: { slot: "task", text: "What should the agent actually do?" }, state: { asked: 1 } };
 const PLAN_REPLY = { text: "Here is a setup that fits.", plan, suggestion: null, state: {} };
 const LAUNCH_BUTTON = { name: "Create agent and do a first run" };
+
+/** Presses "Create agent" in the pop-up that Create opens, with what was typed there. */
+async function confirmLaunch() {
+  await userEvent.click(await screen.findByRole("button", { name: "Create agent" }));
+}
 
 /** What a local backend (mock mode) answers to /v1/status. */
 const LOCAL_STATUS: Status = {
@@ -216,6 +223,7 @@ it("lets a plan be launched only once", async () => {
   const launchButton = await screen.findByRole("button", LAUNCH_BUTTON);
   expect(document.querySelector(".confetti")).toBeNull();
   await userEvent.click(launchButton);
+  await confirmLaunch(); // the pop-up after Create: no repo, so the sample task
   await screen.findByText("This run used 15.0% fewer tokens");
   // The celebration: confetti appears with the result, not before.
   expect(document.querySelector(".confetti")).not.toBeNull();
@@ -235,6 +243,7 @@ it("keeps the Launch button off after a failed launch, and only the newest plan 
 
   await say("Summarize my inbox. Budget $30.");
   await userEvent.click(await screen.findByRole("button", LAUNCH_BUTTON));
+  await confirmLaunch(); // the pop-up after Create: no repo, so the sample task
   await screen.findByText("Setup did not finish. To try again, describe the task again.");
   expect(document.querySelector(".confetti")).toBeNull(); // nothing to celebrate
   expect(screen.getByRole("button", LAUNCH_BUTTON)).toHaveProperty("disabled", true);
@@ -274,8 +283,9 @@ it("fits one suggestion at a time: Accept, then the next, then Fitted and Create
   await screen.findByText(/1 change accepted/);
 
   await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
+  await confirmLaunch(); // the pop-up after Create: no repo, so the sample task
   // A fresh Idempotency-Key, and no access code: not the public demo.
-  expect(api.startLaunch).toHaveBeenCalledWith(suggestedPlan.fields, expect.any(String), undefined);
+  expect(api.startLaunch).toHaveBeenCalledWith(suggestedPlan.fields, expect.any(String), undefined, undefined);
   await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ agentId: "agent-1", plan: suggestedPlan }));
 });
 
@@ -310,7 +320,8 @@ it("recomputes the plan when the user changes a setting, and launches the new on
   expect(vi.mocked(Element.prototype.scrollIntoView).mock.calls.length).toBe(scrollsBefore);
 
   await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
-  expect(api.startLaunch).toHaveBeenCalledWith(twiceADay.fields, expect.any(String), undefined);
+  await confirmLaunch(); // the pop-up after Create: no repo, so the sample task
+  expect(api.startLaunch).toHaveBeenCalledWith(twiceADay.fields, expect.any(String), undefined, undefined);
 });
 
 it("keeps every change when the user changes a second setting before the first is recomputed", async () => {
@@ -325,7 +336,7 @@ it("keeps every change when the user changes a second setting before the first i
   await userEvent.selectOptions(screen.getByLabelText("Task size"), "M");
 
   expect(api.getPlan).toHaveBeenLastCalledWith(
-    { ...plan.fields, runs_per_day: 5, runs_per_day_is_default: false, task_size: "M" },
+    { ...plan.fields, runs_per_day: 5, runs_per_day_is_default: false, runs_per_day_confirmed: false, runs_per_day_lowered_from: null, task_size: "M" },
     [],
   );
   // Nothing launches until the newest plan is back.
@@ -346,7 +357,7 @@ it("scrolls a new plan card's top into view, where the price is", async () => {
 
 // ----- The public demo (Vercel + Cloud Run) -----
 
-const PUBLIC_DEMO: PublicDemoStatus = { launch_enabled: true, launches_left: 3, delete_after_minutes: 30 };
+const PUBLIC_DEMO: PublicDemoStatus = { launch_enabled: true, launches_left: 3, delete_after_minutes: 30, shutdown_after_minutes: 25 };
 
 /** A refused request, as api.ts throws it. */
 function refused(code: string, message: string, status: number): Error {
@@ -366,7 +377,7 @@ it("on the public demo, Create needs the access code and sends it", async () => 
   vi.mocked(api.startLaunch).mockResolvedValue(launchOf(plan, { deletes_at: "2026-12-07T12:30:00Z" }));
   await publicDemoWithPlan();
 
-  expect(screen.getByText(/deleted automatically 30 minutes after/)).toBeTruthy();
+  expect(screen.getByText(/shuts down 25 minutes after it is created/)).toBeTruthy();
   // No code box on the card: Create opens a pop-up that asks for it.
   expect(screen.queryByLabelText("Access code")).toBeNull();
   await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
@@ -375,7 +386,7 @@ it("on the public demo, Create needs the access code and sends it", async () => 
   await userEvent.type(screen.getByLabelText("Access code"), "open-sesame{Enter}");
 
   expect(dialog.isConnected).toBe(false); // the pop-up closed
-  expect(api.startLaunch).toHaveBeenCalledWith(plan.fields, expect.any(String), "open-sesame");
+  expect(api.startLaunch).toHaveBeenCalledWith(plan.fields, expect.any(String), "open-sesame", undefined);
   // The result says when the agent goes away.
   expect(await screen.findByText(/Demo agent agent-1 will be deleted automatically at/)).toBeTruthy();
 });
@@ -394,7 +405,7 @@ it("on the public demo, a wrong access code can be corrected without starting ov
   // Nothing was created, so the same plan can still be launched.
   await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
   await userEvent.type(screen.getByLabelText("Access code"), "open-sesame{Enter}");
-  expect(api.startLaunch).toHaveBeenLastCalledWith(plan.fields, expect.any(String), "open-sesame");
+  expect(api.startLaunch).toHaveBeenLastCalledWith(plan.fields, expect.any(String), "open-sesame", undefined);
 });
 
 it("on the public demo, Cancel or Escape closes the pop-up without creating anything", async () => {
@@ -430,6 +441,7 @@ it("shows each step of a running launch, then the result", async () => {
 
   await say("Summarize my inbox. Budget $30.");
   await userEvent.click(await screen.findByRole("button", LAUNCH_BUTTON));
+  await confirmLaunch(); // the pop-up after Create: no repo, so the sample task
   await screen.findByText("Step 4 of 5: Doing one sample run…");
   // While it runs, the launch is remembered, so a reload can pick it up.
   expect(localStorage.getItem("tailor.runningLaunch")).toBe("launch-1");
@@ -458,6 +470,7 @@ it("asks again with the same key when the answer to Create is lost, so no second
 
   await say("Summarize my inbox. Budget $30.");
   await userEvent.click(await screen.findByRole("button", LAUNCH_BUTTON));
+  await confirmLaunch(); // the pop-up after Create: no repo, so the sample task
   await screen.findByText("This run used 15.0% fewer tokens");
 
   const keys = vi.mocked(api.startLaunch).mock.calls.map((call) => call[1]);
@@ -474,11 +487,13 @@ it("after a refused Create, the same plan keeps its key and the status is read a
 
   await say("Summarize my inbox. Budget $30.");
   await userEvent.click(await screen.findByRole("button", LAUNCH_BUTTON));
+  await confirmLaunch(); // the pop-up after Create: no repo, so the sample task
   await screen.findByText("Too many requests.");
   expect(api.startLaunch).toHaveBeenCalledTimes(1); // a clear refusal is not retried by itself
   await waitFor(() => expect(api.getStatus).toHaveBeenCalledTimes(2));
 
   await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
+  await confirmLaunch(); // the pop-up after Create: no repo, so the sample task
   const keys = vi.mocked(api.startLaunch).mock.calls.map((call) => call[1]);
   expect(keys[1]).toBe(keys[0]);
 });
@@ -515,4 +530,57 @@ it("picks up a remembered launch once, even in React's strict mode", async () =>
 
   await screen.findByText("This run used 15.0% fewer tokens");
   expect(onCreated).toHaveBeenCalledTimes(1);
+});
+
+it("the pop-up after Create takes the visitor's own repo, and shows the agent's summary of it", async () => {
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
+  vi.mocked(api.startLaunch).mockResolvedValue(
+    launchOf(plan, { repo: "octocat/Hello-World", result: { ...result, answer: "A tiny demo repo. Mostly text. One commit." } }),
+  );
+  render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
+
+  await say("Summarize my inbox. Budget $30.");
+  await userEvent.click(await screen.findByRole("button", LAUNCH_BUTTON));
+  await userEvent.type(screen.getByLabelText(/Your GitHub repo/), "https://github.com/octocat/Hello-World");
+  // Locally there is no access code to ask for.
+  expect(screen.queryByLabelText("Access code")).toBeNull();
+  await confirmLaunch();
+
+  expect(api.startLaunch).toHaveBeenCalledWith(plan.fields, expect.any(String), undefined, "https://github.com/octocat/Hello-World");
+  expect(await screen.findByText("First run on octocat/Hello-World")).toBeTruthy();
+  expect(screen.getByText("A tiny demo repo. Mostly text. One commit.")).toBeTruthy();
+});
+
+it("after a lost answer, Create again keeps the repo link and the key, so no second agent is made", async () => {
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
+  // Every automatic retry is lost too: the page gives up and lets the visitor press Create again.
+  vi.mocked(api.startLaunch)
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce(launchOf(plan, { repo: "octocat/Hello-World" }));
+  render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
+
+  await say("Summarize my inbox. Budget $30.");
+  await userEvent.click(await screen.findByRole("button", LAUNCH_BUTTON));
+  await userEvent.type(screen.getByLabelText(/Your GitHub repo/), "https://github.com/octocat/Hello-World");
+  await confirmLaunch();
+  await screen.findByText(/it is not clear whether the setup started/);
+
+  await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
+  expect(screen.getByLabelText(/Your GitHub repo/)).toHaveProperty("value", "https://github.com/octocat/Hello-World");
+  await confirmLaunch();
+  await screen.findByText("First run on octocat/Hello-World");
+
+  const keys = new Set(vi.mocked(api.startLaunch).mock.calls.map((call) => call[1]));
+  expect(keys.size).toBe(1);
+});
+
+it("counts a frequency lowered in the chat as an accepted change on the card", async () => {
+  const lowered: Plan = { ...plan, fields: { ...plan.fields, runs_per_day: 24, runs_per_day_lowered_from: 1000 } };
+  vi.mocked(api.sendChat).mockResolvedValue({ ...PLAN_REPLY, plan: lowered, suggestion: null });
+  render(<Tailor onExit={vi.fn()} onCreated={vi.fn()} />);
+
+  await say("Build a weather forecast system that updates 1000 times a day. 24 should be good. $30");
+  expect(await screen.findByText(/1 change accepted \(1000 → 24 runs\/day\)/)).toBeTruthy();
 });

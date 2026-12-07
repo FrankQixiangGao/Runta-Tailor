@@ -17,7 +17,7 @@ import {
 import type { LaunchResult, Plan } from "./types";
 
 const plan: Plan = {
-  fields: { task_size: "M", usage: "test", budget_usd: 40, runs_per_day: 3, runs_per_day_is_default: false, task_kind: "other", needs_state: false, needs_state_is_assumed: false, quick_suspend: false, needs_credentials: false, target_domains: [] },
+  fields: { task_size: "M", usage: "test", budget_usd: 40, runs_per_day: 3, runs_per_day_is_default: false, runs_per_day_confirmed: false, runs_per_day_lowered_from: null, task_kind: "other", quick_suspend: false, needs_credentials: false, target_domains: [] },
   vcpus: 2,
   memory_mib: 2048,
   disk_gib: 32,
@@ -33,6 +33,7 @@ const result: LaunchResult = {
   applied_auto_shutdown_policy: plan.auto_shutdown_policy,
   savings: { tokens_before: 33864, saved_tokens: 5005, percent: 14.78, compressed_requests: 1 },
   savings_read_failed: false,
+  answer: null,
 };
 
 describe("wording", () => {
@@ -55,8 +56,8 @@ describe("wording", () => {
     );
     expect(lifetimeLabel({ ...plan.fields, usage: "shut_down_after_run" })).toContain("(not verified)");
     // Always-on comes in two kinds; the lifetime menu tells them apart.
-    expect(lifetimeOf({ ...plan.fields, usage: "always_on", quick_suspend: true }).name).toBe("Always-on, suspend after 4 idle min");
-    expect(lifetimeOf({ ...plan.fields, usage: "always_on", quick_suspend: false }).name).toBe("Always-on, suspend after 15 idle min");
+    expect(lifetimeOf({ ...plan.fields, usage: "always_on", quick_suspend: true }).name).toBe("Always-on, 4-min suspend");
+    expect(lifetimeOf({ ...plan.fields, usage: "always_on", quick_suspend: false }).name).toBe("Always-on, 15-min suspend");
     // A stale flag on another lifetime does not change which lifetime it is.
     expect(lifetimeOf({ ...plan.fields, usage: "test", quick_suspend: true }).key).toBe("test");
   });

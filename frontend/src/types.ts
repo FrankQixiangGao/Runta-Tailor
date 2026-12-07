@@ -39,6 +39,8 @@ export interface Launch {
   result: LaunchResult | null;
   error: ApiErrorBody | null;
   agent_id: string | null;
+  /** The visitor's GitHub repo ("owner/name") the first run worked on; null for the sample task. */
+  repo: string | null;
   /** When the public demo deletes the agent (ISO time); null when run locally. */
   deletes_at: string | null;
   /** When it last changed (ISO time). */
@@ -53,6 +55,8 @@ export interface PublicDemoStatus {
   launches_left: number;
   /** Every demo agent is deleted this many minutes after it is created. */
   delete_after_minutes: number;
+  /** ...and shut down this many minutes after it is created, before that. */
+  shutdown_after_minutes: number;
 }
 
 export type TaskSize = "S" | "M" | "L";
@@ -67,12 +71,12 @@ export interface TaskFields {
   runs_per_day: number;
   /** True when the user never said how often it runs and the backend assumed 1. */
   runs_per_day_is_default: boolean;
+  /** True when the chat already pushed back on the frequency: the card does not repeat it. */
+  runs_per_day_confirmed: boolean;
+  /** The frequency first asked for, when the user lowered it after the chat's push-back; else null. */
+  runs_per_day_lowered_from: number | null;
   /** Only used to pick Tailor's suggestions. */
   task_kind: "reading" | "scraping" | "other";
-  /** Must it keep files, a login session or a cache between runs? */
-  needs_state: boolean;
-  /** True when nobody said, and the chat assumed it keeps nothing. Shown on the card. */
-  needs_state_is_assumed: boolean;
   /** Always-on only: suspend after 4 idle minutes instead of 15 (Tailor's suggestion). */
   quick_suspend: boolean;
   /** Needs a login or a key: Tailor suggests Runta secrets. */
@@ -154,6 +158,8 @@ export interface LaunchResult {
   savings: Savings | null;
   /** True when the run succeeded but Runta's savings could not be read. */
   savings_read_failed: boolean;
+  /** The agent's reply to the first run (model-written: shown as plain text), or null. */
+  answer: string | null;
 }
 
 /** The fields the chat may ask a follow-up question about. */
@@ -187,7 +193,7 @@ export type NewMessage =
       updating: boolean;
     }
   /** `deletesAt`: when the public demo deletes this agent (ISO time), or null. */
-  | { kind: "result"; plan: Plan; result: LaunchResult; deletesAt: string | null }
+  | { kind: "result"; plan: Plan; result: LaunchResult; deletesAt: string | null; repo: string | null }
   | { kind: "report"; text: string };
 
 /** One entry in the conversation shown on screen. The id tells React which is which. */

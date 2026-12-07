@@ -78,6 +78,7 @@ def make_client(demo: PublicDemo, clock: Clock, runta=CountingRunta) -> TestClie
         timing=FAST,
         dashboard_url="https://dashboard.example.test",
         public_demo=demo,
+        check_repo=lambda repo: repo,
         # The launch runs on the spot, so a test sees how it ended at once.
         run_in_background=lambda job: job(),
         now=clock,
@@ -290,3 +291,20 @@ def test_the_docs_page_on_cloud_run_may_try_the_api(clock):
     client = make_client(make_demo(), clock)
     own = {"Origin": "https://tailor-api-xyz.a.run.app", "Sec-Fetch-Site": "same-origin"}
     assert client.post("/v1/plans", json={"fields": S_FIELDS}, headers=own).status_code == 200
+
+
+def test_runta_is_asked_to_shut_down_and_delete_each_demo_agent(clock):
+    asked = []
+
+    class RecordingRunta(CountingRunta):
+        def patch_runtime_policy(self, runtime_id, expected_revision, patch):
+            asked.append(patch)
+            return super().patch_runtime_policy(runtime_id, expected_revision, patch)
+
+    client = make_client(make_demo(), clock, runta=RecordingRunta)
+    assert ended(client, launch(client))["status"] == "succeeded"
+    # 25 minutes to shutdown, then 5 to deletion: 30 in all, like the clean-up job.
+    assert asked[0]["auto_shutdown_policy"] == {"mode": "enabled", "after_seconds": 1500}
+    assert asked[0]["auto_delete_policy"] == {"mode": "enabled", "after_seconds": 300}
+    status = client.get("/v1/status").json()["public_demo"]
+    assert (status["shutdown_after_minutes"], status["delete_after_minutes"]) == (25, 30)

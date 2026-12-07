@@ -35,7 +35,6 @@ def answer(**changes) -> str:
         "runs_per_day": None,
         "budget_usd": None,
         "no_budget": False,
-        "needs_state": None,
         "needs_credentials": None,
         "target_domains": [],
     }
@@ -102,9 +101,9 @@ def test_odd_domains_are_dropped_not_fatal():
     assert found.target_domains == ["shop.example.com", "news.example.org"]
 
 
-def test_state_and_credentials_pass_through_and_may_be_unknown():
-    found = fields_from_model_json(answer(needs_state=True, needs_credentials=None))
-    assert (found.needs_state, found.needs_credentials) == (True, None)
+def test_credentials_pass_through_and_may_be_unknown():
+    found = fields_from_model_json(answer(needs_credentials=None))
+    assert found.needs_credentials is None
 
 
 def test_an_overlong_domain_is_dropped_not_fatal():
@@ -119,3 +118,34 @@ def test_the_model_can_be_changed_but_defaults_to_haiku():
 
     ClaudeExtractor(fake, "claude-sonnet-5-5")("Summarize my inbox", None)
     assert fake.request["model"] == "claude-sonnet-5-5"
+
+
+
+def test_the_models_sense_of_how_often_the_data_changes_is_kept_with_its_reason():
+    found = fields_from_model_json(
+        answer(data_changes="hourly", data_changes_reason="Weather models publish new forecasts about every hour.", time_of_day="morning")
+    )
+    assert found.task.data_changes == "hourly"
+    assert found.task.data_changes_reason == "Weather models publish new forecasts about every hour."
+    assert found.time_of_day == "morning"
+
+
+@pytest.mark.parametrize(
+    "reason, kept",
+    [
+        ('Weather "updates"\n hourly', "Weather 'updates' hourly"),  # one line, no double quotes
+        ("See https://example.com for details", ""),  # no links on the page
+        ("x" * 300, None),  # cut short
+    ],
+)
+def test_the_reason_is_made_safe_to_quote(reason, kept):
+    found = fields_from_model_json(answer(data_changes="hourly", data_changes_reason=reason))
+    if kept is None:
+        assert len(found.task.data_changes_reason) <= 120
+    else:
+        assert found.task.data_changes_reason == kept
+
+
+def test_older_answers_without_the_new_fields_still_work():
+    found = fields_from_model_json(answer())
+    assert found.task.data_changes == "unknown" and found.time_of_day is None

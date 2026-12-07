@@ -5,7 +5,7 @@
     POST /v1/plans             recompute a plan after the user changes a setting
     POST /v1/launches          start "create agent and do a first run" (202, see launches.py)
     GET  /v1/launches/{id}     how that launch is doing
-    POST /v1/cleanup           public demo only: delete demo agents past their time
+    POST /v1/cleanup           public demo only: delete demo agents Runta did not delete itself
     GET  /v1/docs              the API described and clickable (OpenAPI)
 
 Every error has one shape, described in errors.py.
@@ -58,6 +58,7 @@ from backend.planning.suggest import MAX_SUGGESTIONS, Topic, suggest
 from backend.runta import flow
 from backend.runta.client import RuntaApiError
 from backend.runta.launch_store import Launch, LaunchStore, MemoryLaunchStore
+from backend.runta.repos import Repo, RepoChecker, RepoProblem, check_on_github, parse_repo_url
 
 log = logging.getLogger("backend")
 
@@ -95,6 +96,8 @@ class AppConfig:
     public_demo: PublicDemo | None = None
     # Where launches are kept: Firestore on Cloud Run, memory otherwise.
     launch_store: LaunchStore | None = None
+    # Checks a visitor's repo link with GitHub. Mock mode and tests use a stand-in.
+    check_repo: RepoChecker = check_on_github
     # How a launch runs without holding up its request. Tests run it on the spot.
     run_in_background: Callable[[Callable[[], None]], None] = run_in_thread
     # The clock, so tests can move time forward. Always UTC.
@@ -119,6 +122,8 @@ class PlanRequest(BaseModel):
 class LaunchRequest(BaseModel):
     # The page sends back the fields; the server rebuilds the plan from them itself.
     fields: TaskFields
+    # Optional: a public GitHub repo for the first run to work on, instead of the sample task.
+    repo_url: str | None = Field(default=None, max_length=300)
 
 
 class ErrorBody(BaseModel):
@@ -164,6 +169,7 @@ def create_app(config: AppConfig) -> FastAPI:
         now=config.now,
         run_in_background=config.run_in_background,
         on_agent_created=_ledger_writer(public_demo) if public_demo else lambda agent_id, created_at: None,
+        policy_overrides=public_demo.runta_policies() if public_demo else None,
     )
 
     # ----- Checks that run before every request -----
@@ -315,11 +321,20 @@ def create_app(config: AppConfig) -> FastAPI:
         if not idempotency_key or not 8 <= len(idempotency_key) <= 200:
             raise ApiError(400, "idempotency_key_missing", "Send an Idempotency-Key header (8 to 200 characters).")
 
+        repo = _repo_or_refusal(lambda: parse_repo_url(body.repo_url)) if body.repo_url and body.repo_url.strip() else None
+
         def before_new_launch() -> None:
             if public_demo:
                 _reserve_public_launch(public_demo, config.now())
 
-        return launcher.start(body.fields, idempotency_key, before_new_launch)
+        # GitHub's check runs inside start(), only for a new launch, before anything is counted or created.
+        return launcher.start(
+            body.fields,
+            idempotency_key,
+            before_new_launch,
+            repo,
+            check_repo=lambda repo: _repo_or_refusal(lambda: config.check_repo(repo)),
+        )
 
     @app.get("/v1/launches/{launch_id}")
     def get_launch(launch_id: str) -> Launch:
@@ -331,6 +346,9 @@ def create_app(config: AppConfig) -> FastAPI:
     def cleanup(authorization: Authorization = None) -> dict:
         """Public demo only: deletes the demo agents created `delete_after` ago or more.
 
+        The second line: Runta deletes each demo agent itself (see public_demo.py,
+        runta_policies); this catches one whose policies could not be set. An agent
+        Runta already deleted answers 404 here and is simply crossed off.
         Called every few minutes by Cloud Scheduler, which sends the clean-up token.
         Not by a timer in this server, because Cloud Run stops the server whenever
         nobody is using the page, and a timer would stop with it.
@@ -399,6 +417,20 @@ def _plan_and_suggestion(fields: TaskFields, answered: Sequence[str] = ()) -> di
     return {"plan": build_plan(fields), "suggestion": suggest(fields, answered)}
 
 
+def _repo_or_refusal(get_repo: Callable[[], Repo]) -> Repo:
+    """Runs a repo step (parsing the link, or GitHub's check), turning a problem into an ApiError."""
+    try:
+        return get_repo()
+    except RepoProblem as problem:
+        status = {
+            "repo_url_invalid": 400,
+            "repo_not_found": 404,
+            "repo_too_large": 422,
+            "github_rate_limited": 429,
+        }.get(problem.code, 502)
+        raise ApiError(status, problem.code, str(problem), retryable=problem.code == "github_unavailable")
+
+
 def _visitor(request: Request) -> str:
     return visitor_id(request.headers.get("x-forwarded-for"), request.client.host if request.client else None)
 
@@ -420,6 +452,7 @@ def _public_status(demo: PublicDemo, now: datetime) -> dict:
         "launch_enabled": demo.launch_enabled,
         "launches_left": demo.ledger.launches_left(now, demo.caps),
         "delete_after_minutes": int(demo.delete_after.total_seconds() // 60),
+        "shutdown_after_minutes": int(demo.shutdown_after.total_seconds() // 60),
     }
 
 

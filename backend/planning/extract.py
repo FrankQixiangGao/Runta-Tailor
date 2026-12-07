@@ -12,7 +12,7 @@ import json
 import anthropic
 from pydantic import TypeAdapter, ValidationError
 
-from backend.planning.conversation import QUESTIONS, MessageFields, Slot
+from backend.planning.conversation import MAX_REASON_CHARS, QUESTIONS, MessageFields, Slot
 from backend.planning.sizing import MAX_BUDGET_USD, MAX_DOMAINS, MAX_RUNS_PER_DAY, Domain
 
 # Checks one domain name with exactly the rules TaskFields uses.
@@ -38,12 +38,22 @@ Fields:
   "test" if the user is trying it out, experimenting or building a demo. Any value when has_task is false.
 - task_kind: "reading" if the task mainly reads or summarizes content (emails, articles, news, feeds);
   "scraping" if it collects data from websites; otherwise "other". Any value when has_task is false.
+- data_changes: how often the information this task works on usually changes, from what you know
+  about the world. One of:
+  "minutes" (stock prices, server metrics, live sports scores),
+  "hourly" (weather forecasts, flight status),
+  "few_times_a_day" (prices in a busy online shop, social media mentions),
+  "daily" (news and finance articles, a newsletter, an inbox digest, a daily report, a repo's nightly tests),
+  "weekly" (a weekly report, a slow-moving blog),
+  "unknown" if you cannot tell. Any value when has_task is false.
+- data_changes_reason: one short plain sentence, at most 15 words, saying why, e.g.
+  "Weather models publish new forecasts about every hour." Empty when data_changes is "unknown"
+  or has_task is false.
+- time_of_day: if the message ties the task to one time of day ("every morning", "at 9 am",
+  "each night"), that time: "morning", "afternoon", "evening" or "night". Otherwise null.
 - runs_per_day: how many times per day it runs, or null if this message does not say. Do not guess.
 - budget_usd: the monthly budget in US dollars as a number, or null if this message does not say.
 - no_budget: true only if the message says there is no budget or the user does not want to set one.
-- needs_state: true if the task must keep files, a login session or a cache from one run to the next;
-  false if each run can start fresh (summarizing, scraping, running tests usually can); null if you
-  cannot tell. After the question about remembering things between runs, "yes" is true and "no" is false.
 - needs_credentials: true if the task needs a login, an API key, a token or private repository access
   (for example reading an inbox); false if clearly not; null if you cannot tell.
 - target_domains: the website domains the message names, lower case, like "shop.example.com".
@@ -63,10 +73,15 @@ OUTPUT_SCHEMA = {
         "task_size": {"type": "string", "enum": ["S", "M", "L"]},
         "usage": {"type": "string", "enum": ["always_on", "test"]},
         "task_kind": {"type": "string", "enum": ["reading", "scraping", "other"]},
+        "data_changes": {
+            "type": "string",
+            "enum": ["minutes", "hourly", "few_times_a_day", "daily", "weekly", "unknown"],
+        },
+        "data_changes_reason": {"type": "string"},
+        "time_of_day": {"anyOf": [{"type": "string", "enum": ["morning", "afternoon", "evening", "night"]}, {"type": "null"}]},
         "runs_per_day": {"anyOf": [{"type": "number"}, {"type": "null"}]},
         "budget_usd": {"anyOf": [{"type": "number"}, {"type": "null"}]},
         "no_budget": {"type": "boolean"},
-        "needs_state": {"anyOf": [{"type": "boolean"}, {"type": "null"}]},
         "needs_credentials": {"anyOf": [{"type": "boolean"}, {"type": "null"}]},
         "target_domains": {"type": "array", "items": {"type": "string"}},
     },
@@ -75,10 +90,12 @@ OUTPUT_SCHEMA = {
         "task_size",
         "usage",
         "task_kind",
+        "data_changes",
+        "data_changes_reason",
+        "time_of_day",
         "runs_per_day",
         "budget_usd",
         "no_budget",
-        "needs_state",
         "needs_credentials",
         "target_domains",
     ],
@@ -120,15 +137,17 @@ def checked_message_fields(raw: dict) -> MessageFields:
         task = None
         if raw["has_task"]:
             task = {key: raw.get(key) for key in ("task_size", "usage", "task_kind")}
+            task["data_changes"] = raw.get("data_changes") or "unknown"
+            task["data_changes_reason"] = _clean_reason(raw.get("data_changes_reason"))
         return MessageFields.model_validate(
             {
                 "task": task,
                 "runs_per_day": raw.get("runs_per_day"),
                 "budget_usd": raw.get("budget_usd"),
                 "no_budget": raw.get("no_budget", False),
-                "needs_state": raw.get("needs_state"),
                 "needs_credentials": raw.get("needs_credentials"),
                 "target_domains": _clean_domains(raw.get("target_domains")),
+                "time_of_day": raw.get("time_of_day"),
             }
         )
     except ValidationError as error:
@@ -136,6 +155,19 @@ def checked_message_fields(raw: dict) -> MessageFields:
         if bad_fields and bad_fields <= {"budget_usd", "runs_per_day"}:
             raise ExtractionError(OUT_OF_RANGE_MESSAGE) from error
         raise ExtractionError() from error
+
+
+def _clean_reason(raw_reason) -> str:
+    """The model's one-line reason, made safe to quote on the page: one line of plain
+    text, no quotes or links, cut to MAX_REASON_CHARS. Anything odd becomes ""."""
+    if not isinstance(raw_reason, str):
+        return ""
+    reason = " ".join(raw_reason.split()).replace('"', "'")
+    if "http" in reason.lower() or "<" in reason:
+        return ""
+    if len(reason) > MAX_REASON_CHARS:
+        reason = reason[: MAX_REASON_CHARS - 1].rsplit(" ", 1)[0] + "…"
+    return reason
 
 
 def _clean_domains(raw_domains) -> list[str]:

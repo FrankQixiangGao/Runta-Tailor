@@ -193,3 +193,11 @@ def test_rule_4_a_busy_trial_is_offered_to_start_with_one_run_a_day():
     assert suggest(fields(usage="shut_down_after_run", runs_per_day=10, budget_usd=None)) is None
     # Rule 3 and rule 4 share a topic: "Keep mine" on one ends both.
     assert suggest(fields(usage="test", runs_per_day=10, budget_usd=None), ["runs"]) is None
+
+
+def test_the_card_does_not_repeat_a_frequency_push_back_the_chat_already_made():
+    asked = fields(task_kind="reading", usage="always_on", runs_per_day=10, quick_suspend=True)
+    assert suggest(asked, ()).change.topic == "runs"
+    answered = fields(task_kind="reading", usage="always_on", runs_per_day=10, quick_suspend=True, runs_per_day_confirmed=True)
+    first = suggest(answered, ())
+    assert first is None or first.change.topic != "runs"

@@ -135,34 +135,37 @@ export function MockDashboard({ runtimes, onNewRuntime }: Props) {
           </section>
         ) : (
           // The end of the story: Tailor's estimate stays next to the runtime.
-          <table className="dash-table">
-            <caption className="visually-hidden">Runtimes created with Tailor in this session</caption>
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Lifetime</th>
-                <th scope="col">Est. cost / mo</th>
-                <th scope="col">Budget alert</th>
-              </tr>
-            </thead>
-            <tbody>
-              {/* The index too: in mock mode every agent has the same made-up id. */}
-              {runtimes.map(({ agentId, plan }, index) => (
-                <tr key={`${index}-${agentId}`}>
-                  <td>
-                    {AGENT_NAME} <span className="muted">{agentId.slice(0, 8)}</span>
-                  </td>
-                  <td>{lifetimeOf(plan.fields).name}</td>
-                  <td>≈ {dollars(plan.estimate.cost_per_month_usd)} (estimate)</td>
-                  <td>
-                    {plan.fields.budget_usd === null
-                      ? "None"
-                      : `${dollars(plan.fields.budget_usd)} (Tailor's warning, not enforced by Runta)`}
-                  </td>
+          // Scrolls sideways on its own on a narrow screen, so the page itself never does.
+          <div className="dash-table-wrap">
+            <table className="dash-table">
+              <caption className="visually-hidden">Runtimes created with Tailor in this session</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Lifetime</th>
+                  <th scope="col">Est. cost / mo</th>
+                  <th scope="col">Budget alert</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {/* The index too: in mock mode every agent has the same made-up id. */}
+                {runtimes.map(({ agentId, plan }, index) => (
+                  <tr key={`${index}-${agentId}`}>
+                    <td>
+                      {AGENT_NAME} <span className="muted">{agentId.slice(0, 8)}</span>
+                    </td>
+                    <td>{lifetimeOf(plan.fields).name}</td>
+                    <td>≈ {dollars(plan.estimate.cost_per_month_usd)} (estimate)</td>
+                    <td>
+                      {plan.fields.budget_usd === null
+                        ? "None"
+                        : `${dollars(plan.fields.budget_usd)} (Tailor's warning, not enforced by Runta)`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </main>
     </div>

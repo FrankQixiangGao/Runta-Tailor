@@ -31,6 +31,7 @@ from backend.planning.sizing import TaskFields, build_plan
 from backend.runta import flow
 from backend.runta.client import RuntaApiError
 from backend.runta.launch_store import Launch, LaunchStore
+from backend.runta.repos import GITHUB_HOSTS, Repo, run_prompt_for
 
 log = logging.getLogger("backend")
 
@@ -58,24 +59,37 @@ class Launcher:
     # Told the agent id the moment Runta confirms it (the public demo's ledger).
     # Returns when the agent will be deleted, or None.
     on_agent_created: Callable[[str, datetime], datetime | None] = lambda agent_id, created_at: None
+    # Extra runtime policies for every agent (the public demo's auto shutdown and delete).
+    policy_overrides: dict | None = None
     # The launches running in this process, by id, as last saved. Read at shutdown.
     _running: dict[str, Launch] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def start(self, fields: TaskFields, idempotency_key: str, before_new_launch: Callable[[], None]) -> Launch:
+    def start(
+        self,
+        fields: TaskFields,
+        idempotency_key: str,
+        before_new_launch: Callable[[], None],
+        repo: Repo | None = None,
+        check_repo: Callable[[Repo], Repo] = lambda repo: repo,
+    ) -> Launch:
         """Starts a launch, or returns the one this key already started.
 
-        `before_new_launch` runs only when a new launch is about to start (the public
-        demo counts it against its caps there), never for a repeated key.
+        `repo` is the visitor's GitHub repo for the first run (as typed and parsed),
+        or None for the sample task. `check_repo` (GitHub's check) and
+        `before_new_launch` (the public demo's caps) run only when a new launch is
+        about to start, never for a repeated key: a retry gets its launch back even
+        if GitHub is slow to answer by then.
         """
         # The server builds the plan from the fields itself, so the browser cannot
         # choose sizes or policies directly.
         plan = build_plan(fields)
-        fingerprint = _fingerprint(fields)
+        fingerprint = _fingerprint(fields, repo)
         launch_id = _launch_id(idempotency_key)
 
         existing = self.store.get(launch_id)
         if existing is None:
+            checked_repo = check_repo(repo) if repo else None
             before_new_launch()
             now = self.now()
             new = Launch(
@@ -83,6 +97,7 @@ class Launcher:
                 status="running",
                 step=None,
                 plan=plan,
+                repo=checked_repo.full_name if checked_repo else None,
                 created_at=now,
                 updated_at=now,
                 fingerprint=fingerprint,
@@ -145,7 +160,21 @@ class Launcher:
             self._track(launch)
 
         try:
-            result = flow.launch(self.create_runta(), launch.plan, self.timing, on_created, on_step)
+            if launch.repo:
+                # A visitor's repo: their task, and the network locked to GitHub and the model.
+                prompt, allowed_hosts = run_prompt_for(Repo(*launch.repo.split("/", 1))), GITHUB_HOSTS
+            else:
+                prompt, allowed_hosts = flow.SAMPLE_RUN_PROMPT, None
+            result = flow.launch(
+                self.create_runta(),
+                launch.plan,
+                self.timing,
+                on_created,
+                on_step,
+                self.policy_overrides,
+                prompt,
+                allowed_hosts,
+            )
         except Exception as error:
             self._save_end(launch, error=_launch_error(error))
         else:
@@ -188,8 +217,9 @@ def _launch_id(idempotency_key: str) -> str:
     return hashlib.sha256(idempotency_key.encode()).hexdigest()[:32]
 
 
-def _fingerprint(fields: TaskFields) -> str:
-    return hashlib.sha256(json.dumps(fields.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()
+def _fingerprint(fields: TaskFields, repo: Repo | None) -> str:
+    request = {"fields": fields.model_dump(mode="json"), "repo": repo.key if repo else None}
+    return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
 
 
 def _launch_error(error: Exception) -> ApiError:

@@ -36,6 +36,8 @@ class Launch(BaseModel):
     # {"code", "message", "retryable"}, as in backend/api/errors.py.
     error: dict | None = None
     agent_id: str | None = None
+    # The visitor's GitHub repo ("owner/name") the first run worked on; None for the sample task.
+    repo: str | None = None
     # Public demo only: when the clean-up job deletes the agent.
     deletes_at: datetime | None = None
     created_at: datetime

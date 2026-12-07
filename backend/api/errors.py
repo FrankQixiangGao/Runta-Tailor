@@ -15,19 +15,24 @@ The codes:
     message_empty            400  the chat message is blank
     message_too_long         400
     idempotency_key_missing  400  POST /v1/launches needs an Idempotency-Key header
+    repo_url_invalid         400  the repo link is not https://github.com/owner/repo
     access_code_invalid      401  public demo: wrong or missing access code
     forbidden                403  not our page, or a wrong clean-up token
     not_found                404  no launch with this id
+    repo_not_found           404  no public GitHub repo at that link
     route_not_found          404  no such endpoint
     method_not_allowed       405
     idempotency_key_reused   422  the same key was sent with a different plan
     message_unreadable       422  the chat could not read the message
+    repo_too_large           422  the repo is over the size limit (repos.py)
     no_model_provider        409  the Runta account has no model provider
     request_too_large        413
     rate_limited             429  too many requests from this visitor, or today
     launch_cap_reached       429  public demo: no launches left for now
+    github_rate_limited      429  GitHub limits how often the demo may check repos
     runta_unavailable        502  Runta did not answer, or refused
     model_unavailable        502  Claude did not answer
+    github_unavailable       502  GitHub did not answer about the repo
     launches_disabled        503  public demo: the kill switch is on
     internal_error           500  a bug
 

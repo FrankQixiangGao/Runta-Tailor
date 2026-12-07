@@ -35,6 +35,8 @@ def make_client(create_runta=MockRunta, extract=mock_extract, run_in_background=
         timing=FAST,
         dashboard_url="https://dashboard.example.test",
         run_in_background=run_in_background,
+        # No GitHub calls in tests: a well-formed link is taken as it is, unless a test says otherwise.
+        check_repo=config_changes.pop("check_repo", lambda repo: repo),
         **config_changes,
     )
     # The base_url sets the Host header to what a browser on this machine would send.
@@ -46,9 +48,10 @@ def client() -> TestClient:
     return make_client()
 
 
-def start_launch(client, fields=S_FIELDS, key=None):
+def start_launch(client, fields=S_FIELDS, key=None, repo_url=None):
     """POST /v1/launches with a fresh Idempotency-Key (or the one given), as the page does."""
-    return client.post("/v1/launches", json={"fields": fields}, headers={"Idempotency-Key": key or str(uuid.uuid4())})
+    body = {"fields": fields} if repo_url is None else {"fields": fields, "repo_url": repo_url}
+    return client.post("/v1/launches", json=body, headers={"Idempotency-Key": key or str(uuid.uuid4())})
 
 
 def launch(client, fields=S_FIELDS) -> dict:
@@ -66,7 +69,7 @@ def test_status_then_chat_then_launch(client):
     response = client.post("/v1/chat", json={"message": "Try a small scraping script 3 times a day. Budget $40 a month."})
     assert response.status_code == 200
     plan = response.json()["plan"]  # nothing is missing, so no follow-up question
-    assert plan["fields"] == {"task_size": "M", "usage": "test", "budget_usd": 40, "runs_per_day": 3, "runs_per_day_is_default": False, "task_kind": "scraping", "needs_state": False, "needs_state_is_assumed": False, "needs_credentials": False, "target_domains": [], "quick_suspend": False}
+    assert plan["fields"] == {"task_size": "M", "usage": "test", "budget_usd": 40, "runs_per_day": 3, "runs_per_day_is_default": False, "task_kind": "scraping", "needs_credentials": False, "target_domains": [], "quick_suspend": False, "runs_per_day_confirmed": False, "runs_per_day_lowered_from": None}
     assert plan["memory_mib"] == 2048
 
     launched = launch(client, plan["fields"])
@@ -82,7 +85,9 @@ def test_status_then_chat_then_launch(client):
 
 
 def test_chat_returns_tailors_first_suggestion_next_to_the_plan(client):
-    reply = client.post("/v1/chat", json={"message": "Summarize my inbox 3 times a day. Budget $20."}).json()
+    first = say(client, "Summarize my inbox 3 times a day. Budget $20.")
+    assert first["question"]["slot"] == "runs_per_day"  # the push back on frequency comes first
+    reply = say(client, "keep 3", first["state"])
     # 3 runs a day: more than 2, so the plan suspends instead of shutting down (spec defaults).
     assert reply["plan"]["fields"]["usage"] == "always_on"
     assert reply["suggestion"]["change"]["title"] == "Suspend after 4 idle minutes"
@@ -119,6 +124,8 @@ def test_chat_keeps_what_it_was_told_and_asks_for_what_is_missing(client):
     assert first["question"]["text"].startswith("Got it: 3 times a day.")
 
     second = say(client, "Summarize my inbox", first["state"])
+    assert second["question"]["slot"] == "runs_per_day"  # 3 a day for a reading task: pushed back on
+    second = say(client, "keep it", second["state"])
     assert second["question"]["slot"] == "budget_usd"
 
     third = say(client, "about 30", second["state"])
@@ -380,3 +387,90 @@ def test_a_stopping_server_records_its_running_launches_as_interrupted(monkeypat
     stopped = store.get(launch_id)
     assert stopped.status == "failed" and stopped.error["code"] == "launch_interrupted"
     assert stopped.agent_id is not None  # the page can still say which agent it was
+
+
+
+# ----- A visitor's own repo -----
+
+
+def test_a_launch_on_a_visitors_repo_runs_the_repo_task():
+    prompts = []
+
+    patches = []
+
+    class RecordingRunta(MockRunta):
+        def list_model_providers(self):
+            return [{**provider, "base_url": "https://api.anthropic.com"} for provider in super().list_model_providers()]
+
+        def create_run(self, agent_id, prompt):
+            prompts.append(prompt)
+            return super().create_run(agent_id, prompt)
+
+        def patch_runtime_policy(self, runtime_id, expected_revision, patch):
+            patches.append(patch)
+            return super().patch_runtime_policy(runtime_id, expected_revision, patch)
+
+    client = make_client(RecordingRunta)
+    started = start_launch(client, repo_url="https://github.com/octocat/Hello-World")
+    launched = client.get(f"/v1/launches/{started.json()['id']}").json()
+    assert launched["status"] == "succeeded"
+    assert launched["repo"] == "octocat/Hello-World"
+    assert "https://github.com/octocat/Hello-World.git" in prompts[0]
+    assert launched["result"]["answer"].startswith("(Mock mode")  # the mock says it read nothing
+
+    # The network is locked to GitHub and the model provider's host.
+    assert patches[0]["egress_policy"] == {
+        "mode": "allowlist",
+        "allowed_hosts": ["*.github.com", "*.githubusercontent.com", "api.anthropic.com", "github.com"],
+    }
+
+    # Without a link: the fixed sample task, as before, and the network left as it was.
+    assert launch(client)["repo"] is None
+    assert prompts[1] == flow.SAMPLE_RUN_PROMPT
+    assert "egress_policy" not in patches[1]
+
+
+def test_a_bad_repo_link_is_refused_before_anything_is_created():
+    created = []
+
+    class CountingRunta(MockRunta):
+        def create_agent(self, name, model_provider_id):
+            created.append(name)
+            return super().create_agent(name, model_provider_id)
+
+    def private_repo(repo):
+        from backend.runta.repos import RepoProblem
+
+        raise RepoProblem("repo_not_found", "No public GitHub repo at that link.")
+
+    client = make_client(CountingRunta, check_repo=private_repo)
+    bad = start_launch(client, repo_url="https://github.com/octocat/Hello-World/tree/main")
+    assert (bad.status_code, bad.json()["error"]["code"]) == (400, "repo_url_invalid")
+    hidden = start_launch(client, repo_url="https://github.com/someone/secret")
+    assert (hidden.status_code, hidden.json()["error"]["code"]) == (404, "repo_not_found")
+    assert created == []
+
+
+def test_the_same_key_with_another_repo_is_a_mistake_not_a_retry(client):
+    start_launch(client, key="key-with-repo", repo_url="https://github.com/octocat/Hello-World")
+    other = start_launch(client, key="key-with-repo", repo_url="https://github.com/octocat/Spoon-Knife")
+    assert other.json()["error"]["code"] == "idempotency_key_reused"
+
+
+def test_a_retry_gets_its_launch_back_without_asking_github_again():
+    asked = []
+
+    def github(repo):
+        asked.append(repo.full_name)
+        if len(asked) > 1:
+            from backend.runta.repos import RepoProblem
+
+            raise RepoProblem("github_rate_limited", "GitHub is limiting checks.")
+        return repo
+
+    client = make_client(check_repo=github)
+    first = start_launch(client, key="retry-with-repo", repo_url="https://github.com/octocat/Hello-World")
+    # The same click again, typed a little differently: same repo, same launch, no new check.
+    again = start_launch(client, key="retry-with-repo", repo_url="https://github.com/OctoCat/hello-world.git/")
+    assert again.status_code == 202 and again.json()["id"] == first.json()["id"]
+    assert asked == ["octocat/Hello-World"]

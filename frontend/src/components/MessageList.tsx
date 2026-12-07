@@ -5,6 +5,7 @@
 import { useEffect, useRef } from "react";
 import type { LaunchResult, Message, Plan, Status, TaskFields } from "../types";
 import { AssistantTurn } from "./AssistantTurn";
+import type { LaunchChoices } from "./LaunchDialog";
 import { PlanCard } from "./PlanCard";
 import { ReportCard } from "./ReportCard";
 import { ResultCard } from "./ResultCard";
@@ -18,8 +19,10 @@ interface Props {
   launchablePlanId: number | null;
   onChangeFields: (planId: number, fields: TaskFields) => void;
   onAnswer: (planId: number, accepted: boolean) => void;
-  /** `accessCode` is given only on the public demo. */
-  onLaunch: (planId: number, plan: Plan, accessCode?: string) => void;
+  /** What the pop-up after Create collected: the access code (public demo) and an optional repo link. */
+  onLaunch: (planId: number, plan: Plan, choices: LaunchChoices) => void;
+  /** The repo link last sent for each plan, by plan id. */
+  lastRepoUrls: Record<number, string>;
   onShare: (plan: Plan, result: LaunchResult) => void;
   onBackToDashboard: () => void;
 }
@@ -59,7 +62,9 @@ export function MessageList(props: Props) {
                 onChangeFields={(fields) => props.onChangeFields(message.id, fields)}
                 onAnswer={(accepted) => props.onAnswer(message.id, accepted)}
                 publicDemo={status.public_demo}
-                onLaunch={(accessCode) => props.onLaunch(message.id, message.plan, accessCode)}
+                mockMode={status.mock_mode}
+                lastRepoUrl={props.lastRepoUrls[message.id] ?? ""}
+                onLaunch={(choices) => props.onLaunch(message.id, message.plan, choices)}
               />
             );
           case "result":
@@ -69,6 +74,7 @@ export function MessageList(props: Props) {
                 plan={message.plan}
                 result={message.result}
                 deletesAt={message.deletesAt}
+                repo={message.repo}
                 status={status}
                 onShare={() => props.onShare(message.plan, message.result)}
                 onBackToDashboard={props.onBackToDashboard}

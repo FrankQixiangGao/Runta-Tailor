@@ -47,13 +47,16 @@ class TaskFields(BaseModel):
     runs_per_day: float = Field(gt=0, le=MAX_RUNS_PER_DAY)
     # True when the user did not say how often it runs and we assumed the default.
     runs_per_day_is_default: bool = False
+    # True when the chat already pushed back on the frequency and the user answered:
+    # the plan card does not make the same suggestion again (suggest.py).
+    runs_per_day_confirmed: bool = False
+    # The frequency the user first asked for, when they lowered it after the chat's
+    # push-back ("1000 times a day" -> "24 should be good"). The plan card counts it as
+    # an accepted change. None: no such change.
+    runs_per_day_lowered_from: float | None = Field(default=None, gt=0, le=MAX_RUNS_PER_DAY)
     # What kind of work it is. Only used to pick Tailor's suggestions (suggest.py).
     # reading = reads or summarizes content; scraping = collects data from websites.
     task_kind: Literal["reading", "scraping", "other"] = "other"
-    # Whether it must keep files, a login session or a cache between runs.
-    needs_state: bool = False
-    # True when nobody said, and the chat assumed it needs nothing kept. Shown on the plan.
-    needs_state_is_assumed: bool = False
     # Always-on only: suspend after 4 idle minutes instead of 15 (Tailor's rule 1).
     quick_suspend: bool = False
     # Whether it needs a login, an API key or private repo access. Used by suggest.py.

@@ -19,8 +19,8 @@ account. So it runs with the protections in `backend/api/public_demo.py`:
 | Protection | How |
 |---|---|
 | Access code for "Create agent" (chat and plan stay open) | `LAUNCH_ACCESS_CODE`, a Secret Manager secret |
-| At most 3 launches per UTC day, 10 in total | counted in Firestore (`backend/runta/ledger.py`) |
-| Every demo agent deleted 30 minutes after creation | Cloud Scheduler calls `POST /v1/cleanup` every 5 minutes |
+| At most 15 launches per UTC day, 50 in total | counted in Firestore (`backend/runta/ledger.py`) |
+| Every demo agent deleted 30 minutes after creation | Runta itself: the agent is set to auto shut down after 25 minutes and auto delete 5 minutes later. Second line: Cloud Scheduler calls `POST /v1/cleanup` every 5 minutes |
 | Kill switch | `LAUNCH_ENABLED=0` |
 | Chat: 10 messages per visitor per minute; 300 a day for all visitors together | in memory (resets on restart) |
 | Tries at the access code: 5 per visitor per minute; 50 a day for all visitors together | in memory (resets on restart) |
@@ -162,8 +162,8 @@ gcloud scheduler jobs create http tailor-cleanup --location=$REGION \
 | Run the clean-up now | `gcloud scheduler jobs run tailor-cleanup --location=$REGION` |
 | Take the API offline | `gcloud run services delete tailor-api --region=$REGION` |
 
-The caps (3 a day, 10 in total) and the 30 minutes are in `backend/server.py`
-(`PUBLIC_CAPS`, `PUBLIC_DELETE_AFTER`); the two rate limits are in `public_deploy_config` there. To allow 10 more launches after the total
+The caps (15 a day, 50 in total) and the 30 minutes are in `backend/server.py`
+(`PUBLIC_CAPS`, `PUBLIC_DELETE_AFTER`); the two rate limits are in `public_deploy_config` there. To allow 50 more launches after the total
 is used up, delete the document `tailor_counters/launches` in the Firestore console.
 
 ## Not verified yet

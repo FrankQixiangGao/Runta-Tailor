@@ -73,14 +73,20 @@ export function getPlan(fields: TaskFields, answered: Topic[]): Promise<PlanRepl
  * getLaunch. Only the task fields are sent: the backend rebuilds the plan itself,
  * so the page cannot choose sizes or policies.
  *
- * `idempotencyKey` is made once per click: sending it again returns the same
+ * `idempotencyKey` is made once per plan: sending it again returns the same
  * launch, so a retry can never create a second agent. `accessCode` is needed only
- * on the public demo.
+ * on the public demo. `repoUrl` is an optional public GitHub repo for the first run.
  */
-export function startLaunch(fields: TaskFields, idempotencyKey: string, accessCode?: string): Promise<Launch> {
+export function startLaunch(
+  fields: TaskFields,
+  idempotencyKey: string,
+  accessCode?: string,
+  repoUrl?: string,
+): Promise<Launch> {
   const headers: Record<string, string> = { "Idempotency-Key": idempotencyKey };
   if (accessCode !== undefined) headers.Authorization = `Bearer ${accessCode}`;
-  return request("/v1/launches", { body: { fields }, headers });
+  // JSON.stringify leaves repo_url out when it is undefined: the sample task then.
+  return request("/v1/launches", { body: { fields, repo_url: repoUrl }, headers });
 }
 
 /** How a launch is doing. */

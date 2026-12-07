@@ -174,7 +174,8 @@ def _over_budget(fields: TaskFields, current: Plan) -> tuple[Change, TaskFields 
 
 def _more_runs_than_needed(fields: TaskFields, current: Plan) -> tuple[Change, TaskFields] | None:
     # Worded as a condition, because only the user knows how often their sources change.
-    if fields.task_kind != "reading" or fields.runs_per_day <= 1:
+    # Not again if the chat already pushed back on it and the user answered.
+    if fields.task_kind != "reading" or fields.runs_per_day <= 1 or fields.runs_per_day_confirmed:
         return None
     change = Change(topic="runs", title="1 run a day", why="If your sources update once a day, 1 run is enough.")
     return change, fields.model_copy(update={"runs_per_day": 1, "runs_per_day_is_default": False})

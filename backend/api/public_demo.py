@@ -6,7 +6,11 @@ Frank's Runta account. So the public deploy adds, on top of security.py:
 
 1. An access code, asked for only by "Create agent". The chat and the plan stay open.
 2. Caps: a few launches per day and a few in total (ledger.py keeps the count).
-3. Every created agent is deleted `delete_after` later (the clean-up job).
+3. Every created agent is deleted `delete_after` later. Runta does it itself: the
+   agent is set to shut down SHUTDOWN_BEFORE_DELETE before that time and to be
+   deleted that long after shutting down (Runta's auto shutdown and auto delete,
+   tried by hand on 2026-12-07). The clean-up job is a second line, for an agent
+   whose policies could not be set.
 4. A kill switch: LAUNCH_ENABLED=0 refuses every launch.
 5. A limit on chat messages per visitor per minute, and on all chat messages per
    day, because each one is a paid call to Claude. The same kind of limit on tries
@@ -74,6 +78,10 @@ class RateLimit:
             return None
 
 
+# The demo agent shuts down this long before it is deleted (see point 3 above).
+SHUTDOWN_BEFORE_DELETE = timedelta(minutes=5)
+
+
 @dataclass(frozen=True)
 class PublicDemo:
     # The only web address whose page may call this API (the Vercel site).
@@ -88,6 +96,18 @@ class PublicDemo:
     chat_limit: RateLimit
     # Tries at "Create agent" (right or wrong code), so the code cannot be guessed by brute force.
     code_attempts: RateLimit
+
+    @property
+    def shutdown_after(self) -> timedelta:
+        return self.delete_after - SHUTDOWN_BEFORE_DELETE
+
+    def runta_policies(self) -> dict:
+        """The runtime policies that make Runta delete the agent `delete_after` after it
+        is set up. Runta's auto delete counts from shutdown, so it takes both."""
+        return {
+            "auto_shutdown_policy": {"mode": "enabled", "after_seconds": int(self.shutdown_after.total_seconds())},
+            "auto_delete_policy": {"mode": "enabled", "after_seconds": int(SHUTDOWN_BEFORE_DELETE.total_seconds())},
+        }
 
 
 def secret_matches(given: str | None, expected: str) -> bool:

@@ -26,9 +26,15 @@ def test_frequency_first_then_task_does_not_ask_for_the_frequency_again():
     assert turn.text.startswith("Got it: 3 times a day.")
 
     state, turn = chat("3 time a day", "Summarize my inbox")
-    assert turn.slot == "budget_usd"  # the frequency is remembered: next missing slot is the budget
+    # The frequency is remembered. A reading task 3 times a day: Tailor pushes back first.
+    assert turn.slot == "runs_per_day"
     assert state.runs_per_day == 3
-    assert turn.text.startswith("Got it: a light task.")
+    assert turn.text.startswith("Got it: a light task. 3 times a day? Tailor's guess:")
+
+    state, turn = chat("3 time a day", "Summarize my inbox", "keep it")
+    assert turn.slot == "budget_usd"  # asked once only: now the money
+    assert state.runs_per_day == 3
+    assert turn.text.startswith("Got it: keeping 3 times a day.")
 
 
 def test_everything_in_one_message_goes_straight_to_the_plan():
@@ -63,7 +69,7 @@ def test_a_later_value_replaces_an_earlier_one_but_nothing_is_erased():
 
 
 def test_a_bare_number_answers_the_question_just_asked():
-    _, turn = chat("Summarize my inbox", "2", "about 30")
+    _, turn = chat("Summarize my inbox", "2", "keep 2", "about 30")
     assert isinstance(turn, Ready)
     assert (turn.fields.runs_per_day, turn.fields.budget_usd) == (2, 30)
 
@@ -102,40 +108,13 @@ def test_the_task_is_never_defaulted_and_never_asked_the_same_way_twice_in_a_row
     assert turn.slot == "task"  # still asking: there is no default task
 
 
-# --- The one key question: anything to remember between runs? -------------
+# --- After the three slots, straight to the plan ---------------------------
 
 
-def test_key_question_is_asked_only_when_unknown_and_only_after_the_three_slots():
-    # "Monitor my website" does not say whether it keeps state.
-    _, turn = chat("Monitor my website uptime", "3 times a day")
-    assert turn.slot == "budget_usd"  # the three slots come first
-    _, turn = chat("Monitor my website uptime", "3 times a day", "$20")
-    assert turn.slot == "needs_state"
-    assert turn.text.endswith("Does your agent need to remember anything between runs (files, a login session, a cache)?")
-
-
-def test_key_question_yes_keeps_the_usual_suspend_no_suspends_sooner():
-    _, yes = chat("Monitor my website uptime", "once a day", "$20", "yes")
-    assert yes.fields.needs_state is True and yes.fields.usage == "always_on"
-    assert yes.text.startswith("Got it: it keeps state between runs.")
-
-    _, no = chat("Monitor my website uptime", "once a day", "$20", "no")
-    assert no.fields.needs_state is False
-    assert (no.fields.usage, no.fields.quick_suspend) == ("always_on", True)
-    assert (yes.fields.usage, yes.fields.quick_suspend) == ("always_on", False)
-
-
-def test_key_question_unclear_answer_assumes_no_and_says_so():
-    _, turn = chat("Monitor my website uptime", "once a day", "$20", "hmm")
+def test_after_the_three_slots_comes_the_plan_with_no_more_questions():
+    _, turn = chat("Monitor my website uptime", "once a day", "$20")
     assert isinstance(turn, Ready)
-    assert turn.fields.needs_state is False and turn.fields.needs_state_is_assumed is True
-    assert "I will assume it needs nothing kept between runs" in turn.text
-
-
-def test_a_first_message_with_everything_skips_the_key_question_too():
-    _, turn = chat("Monitor my website uptime once a day, budget $20")
-    assert isinstance(turn, Ready)
-    assert turn.fields.needs_state_is_assumed is True
+    assert turn.text.startswith("Got it: a $20 monthly budget. Here is a setup for your task")
 
 
 # --- Defaults for the plan --------------------------------------------------
@@ -190,3 +169,76 @@ def test_messages_stay_at_three_sentences_or_fewer():
 def test_ask_counts_from_the_page_must_be_sane():
     with pytest.raises(ValueError):
         ChatState.model_validate({"asked": {"runs_per_day": -50}})
+
+
+# --- Push back on the frequency, in the chat -------------------------------
+
+
+def test_a_reading_task_many_times_a_day_is_pushed_back_on_before_the_budget():
+    _, turn = chat("Summarize finance articles for my clients 10 times a day")
+    assert turn.slot == "runs_per_day"
+    # The price of each choice, as the plan card would compute it.
+    assert "1 run a day would be about $" in turn.text and "a month instead of $" in turn.text
+    assert 'Say "keep 10" to keep it.' in turn.text
+
+
+def test_a_number_answers_the_push_back_and_the_card_does_not_repeat_it():
+    _, turn = chat("Summarize finance articles for my clients 10 times a day", "1", "$20")
+    assert isinstance(turn, Ready)
+    assert turn.fields.runs_per_day == 1
+    assert turn.fields.runs_per_day_confirmed is True
+
+
+def test_keeping_the_frequency_is_respected_and_never_asked_again():
+    _, turn = chat("Summarize finance articles for my clients 10 times a day", "keep it", "$20")
+    assert isinstance(turn, Ready)
+    assert turn.fields.runs_per_day == 10
+    assert turn.fields.runs_per_day_confirmed is True
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Scrape prices from three shops 10 times a day. Budget $20",  # how often prices change: unknown
+        "Check stock prices 50 times a day. Budget $20",  # prices change every few minutes
+        "Summarize my inbox once a day. Budget $20",  # once is already the least
+    ],
+)
+def test_no_push_back_when_there_is_nothing_to_argue(message):
+    _, turn = chat(message)
+    assert isinstance(turn, Ready)
+    assert turn.fields.runs_per_day_confirmed is False
+
+
+def test_no_push_back_on_the_assumed_default():
+    # No frequency given, asked twice, then the default of once a day: nothing to argue.
+    _, turn = chat("Summarize my inbox. Budget $20", "not sure", "not sure")
+    assert isinstance(turn, Ready)
+    assert turn.fields.runs_per_day == 1 and turn.fields.runs_per_day_confirmed is False
+
+
+def test_any_task_is_pushed_back_on_when_it_runs_more_often_than_its_data_changes():
+    # Not a reading task: the model's sense of how often weather data changes does the work.
+    _, turn = chat("Build a weather forecast system that runs 100 times a day")
+    assert turn.slot == "runs_per_day"
+    assert "Tailor's guess: \"Weather models publish new forecasts about every hour.\"" in turn.text
+    assert "24 runs a day would be about $" in turn.text
+
+
+def test_every_morning_but_ten_times_a_day_is_questioned():
+    _, turn = chat("Summarize finance articles for my clients ten times per day, every morning")
+    assert turn.slot == "runs_per_day"
+    assert 'You said "every morning", which sounds like once a day: 1 run a day would be about $' in turn.text
+
+
+def test_lowering_the_frequency_after_the_push_back_counts_as_an_accepted_change():
+    _, turn = chat("Build a weather forecast system that updates 1000 times a day", "24 should be good", "$30")
+    assert isinstance(turn, Ready)
+    assert turn.fields.runs_per_day == 24
+    assert turn.fields.runs_per_day_lowered_from == 1000
+
+
+def test_keeping_the_frequency_is_not_an_accepted_change():
+    _, turn = chat("Build a weather forecast system that updates 1000 times a day", "keep it", "$30")
+    assert turn.fields.runs_per_day == 1000
+    assert turn.fields.runs_per_day_lowered_from is None

@@ -9,13 +9,15 @@ interface Props {
   result: LaunchResult;
   /** When the public demo deletes this agent (ISO time); null when run locally. */
   deletesAt: string | null;
+  /** The visitor's GitHub repo ("owner/name") the run worked on; null for the sample task. */
+  repo: string | null;
   status: Status;
   onShare: () => void;
   /** Back to the dashboard, where the new runtime is listed with its estimate. */
   onBackToDashboard: () => void;
 }
 
-export function ResultCard({ plan, result, deletesAt, status, onShare, onBackToDashboard }: Props) {
+export function ResultCard({ plan, result, deletesAt, repo, status, onShare, onBackToDashboard }: Props) {
   const { estimate, fields } = plan;
   const overBudget = overBudgetText(estimate);
   // One report per result is enough, so the button works once.
@@ -23,7 +25,15 @@ export function ResultCard({ plan, result, deletesAt, status, onShare, onBackToD
 
   return (
     <section className="card glow">
-      <p className="label">First run</p>
+      <p className="label">First run{repo ? ` on ${repo}` : ""}</p>
+
+      {/* The agent's own summary of the visitor's repo. Model-written, so plain text only. */}
+      {repo && result.answer && (
+        <blockquote className="agent-answer">
+          <p>{result.answer}</p>
+          <p className="muted">The agent's summary of github.com/{repo}.</p>
+        </blockquote>
+      )}
 
       <SavingsSummary result={result} mockMode={status.mock_mode} />
 
@@ -111,7 +121,7 @@ function SavingsSummary({ result, mockMode }: { result: LaunchResult; mockMode: 
 
 /**
  * Public demo only: the agent is deleted automatically, so say when, and count down.
- * The deletion itself is done by the server's clean-up job, not by this page: it
+ * Runta deletes it by itself (auto shutdown, then auto delete), not this page: it
  * happens even if the page is closed.
  */
 function DeletionNotice({ agentId, deletesAt }: { agentId: string; deletesAt: string }) {
@@ -126,8 +136,8 @@ function DeletionNotice({ agentId, deletesAt }: { agentId: string; deletesAt: st
   return (
     <p className="warning" role="status">
       Demo agent {agentId} will be deleted automatically at {clock}
-      {minutesLeft > 0 ? ` (in about ${minutesLeft} min).` : " (any moment now)."} The clean-up runs every few
-      minutes, so it may happen a little later.
+      {minutesLeft > 0 ? ` (in about ${minutesLeft} min).` : " (any moment now)."} Runta shuts it down a few
+      minutes before that.
     </p>
   );
 }

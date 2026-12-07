@@ -26,8 +26,8 @@ export const SIZE_NAMES = { S: "Small", M: "Medium", L: "Large" };
  * which differ only in how long it waits idle before it suspends.
  */
 export const LIFETIMES = [
-  { key: "always_on_quick", name: "Always-on, suspend after 4 idle min", usage: "always_on", quickSuspend: true },
-  { key: "always_on", name: "Always-on, suspend after 15 idle min", usage: "always_on", quickSuspend: false },
+  { key: "always_on_quick", name: "Always-on, 4-min suspend", usage: "always_on", quickSuspend: true },
+  { key: "always_on", name: "Always-on, 15-min suspend", usage: "always_on", quickSuspend: false },
   { key: "shut_down_after_run", name: "Shut down after each run", usage: "shut_down_after_run", quickSuspend: false },
   { key: "test", name: "Trial", usage: "test", quickSuspend: false },
 ] as const satisfies readonly { key: string; name: string; usage: Usage; quickSuspend: boolean }[];

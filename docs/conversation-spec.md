@@ -21,8 +21,8 @@ recommends something better when it can explain why.
 
 The LLM never writes user-facing text and never produces a number.
 
-Extraction schema (all fields nullable): `task`, `runs_per_day`, `budget_usd`, `needs_state`
-(true / false / null), `needs_credentials` (true / false / null), `target_domains` (list).
+Extraction schema (all fields nullable): `task`, `runs_per_day`, `budget_usd`,
+`needs_credentials` (true / false / null), `target_domains` (list).
 *`backend/planning/extract.py`; the offline stand-in is `backend/mock.py`.*
 
 ## The three slots
@@ -51,21 +51,34 @@ You need exactly three things. Nothing else is required.
    and say so: "I'll assume once a day; you can change it on the plan."
 6. The task has no default. After two unclear answers, keep asking, each time in new words with
    one example, and show the example tasks as buttons the user can click.
-7. If a message fills all three slots, skip all questions and go straight to the plan.
+7. If a message fills all three slots, skip all questions and go straight to the plan, except
+   for rule 9.
 8. One question per message. Keep messages under three sentences.
+9. **Push back on the frequency in the chat, before asking for money.** When the frequency the
+   user gave is more than the task can use, say what each choice costs and ask once:
+   - **Their own words first.** Tied to one time of day ("every morning") but more than one run a
+     day: "10 times a day? You said "every morning", which sounds like once a day: 1 run a day
+     would be about $0.36 a month instead of $10.24. How many runs a day do you want?"
+   - **Then how often the data changes.** The model judges, for any task, how often the
+     information it works on changes (minutes, hourly, a few times a day, daily, weekly, unknown)
+     and gives one short reason. Code compares that with the runs asked for: hourly allows 24 a
+     day, a few times a day 4, daily 1, weekly 1 a week; minutes and unknown never trigger.
+     "100 times a day? Tailor's guess: "Weather models publish new forecasts about every hour."
+     Running more often than that finds nothing new: 24 runs a day would be about $93.19 a month
+     instead of $124.25."
+   The model only supplies the judgement and its reason (quoted, marked as a guess, at most 120
+   characters, plain text); the rule, the numbers and the wording are code. A number answers it;
+   anything else keeps the frequency ("Got it: keeping 10 times a day."). Ask only once, never for
+   an assumed default, and the plan card does not repeat it. A lower number counts as an
+   accepted change on the card: "Fitted. 1 change accepted (1000 → 24 runs/day)". Added 2026-12-07: "ten times a day,
+   every morning" deserves a question, not a silent "Got it", for any task, not only reading.
 
-## The one key question
+## No other questions
 
-Ask this only when extraction returned `needs_state: null`, and only after the three slots are
-known (never when the first message already filled all three, see rule 7):
-
-> "Does your agent need to remember anything between runs (files, a login session, a cache)?"
-
-- No → the runtime shuts down after each run (cheapest).
-- Yes → the runtime suspends when idle and keeps its state (costs more).
-- Unclear → assume No and state the assumption on the plan.
-
-Do not ask any other question that would not change the plan or the price.
+Once the three slots are known, the plan comes. Do not ask any other question that would not
+change the plan or the price. (An earlier version also asked "Does your agent need to remember
+anything between runs?". It was dropped on 2026-12-06: the plan never shuts down by default, and
+a suspended runtime keeps its state, so the answer no longer changed anything.)
 
 ## Building the plan
 
@@ -76,9 +89,10 @@ counted as free, shutting down saves nothing over suspending, and a restart for 
 not verified.
 
 - The user is only trying it out → trial (shuts down after a fixed time).
-- State needed → always-on, suspend after 15 idle minutes; no auto-shutdown.
-- Runs ≤ 2 per day and no state needed → always-on, suspend after 4 idle minutes.
-- Otherwise → always-on, suspend after 15 idle minutes (rule 1 may then suggest 4).
+- Runs ≤ 2 per day → always-on, suspend after 4 idle minutes; no auto-shutdown.
+- Otherwise → always-on, suspend after 15 idle minutes (push-back rule 1 may then suggest 4).
+
+A suspended runtime keeps its state, so none of these depends on what the agent must remember.
 
 Always show the always-on cost next to the tailored cost.
 
@@ -112,7 +126,8 @@ Rules, in priority order (the first that applies and is not answered yet):
    or say plainly that it doesn't fit.
 3. **More runs than the task needs.** Only when the task itself implies it (e.g. summarizing a
    daily digest 3 times a day) → suggest fewer runs. Offer it as an option; the user knows their
-   needs.
+   needs. Skipped when the chat already asked (slot-filling rule 9); it then only comes up when
+   the frequency was changed on the card.
 4. **Start small while trying.** A trial that runs more than 3 times a day → "try 1 run a day
    for a week; go up once it proves useful". Never "you run too often": the user may keep theirs.
    Shares its topic with rule 3, so only one of them is ever shown.

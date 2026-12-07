@@ -7,7 +7,7 @@
 // This component only draws: Tailor.tsx asks the backend to recompute after a change.
 
 import { useEffect, useId, useState } from "react";
-import { AccessCodeDialog } from "./AccessCodeDialog";
+import { type LaunchChoices, LaunchDialog } from "./LaunchDialog";
 import {
   budgetFitText,
   describeShutdown,
@@ -47,8 +47,12 @@ interface Props {
   onAnswer: (accepted: boolean) => void;
   /** The public demo's rules; null when running locally. */
   publicDemo: PublicDemoStatus | null;
-  /** `accessCode` is given only on the public demo. */
-  onLaunch: (accessCode?: string) => void;
+  /** What the pop-up after Create collected: the access code (public demo) and an optional repo link. */
+  onLaunch: (choices: LaunchChoices) => void;
+  /** True in mock mode: Create makes nothing real. */
+  mockMode: boolean;
+  /** The repo link last sent for this plan, put back in the pop-up when Create is pressed again. */
+  lastRepoUrl: string;
 }
 
 export function PlanCard(props: Props) {
@@ -56,8 +60,8 @@ export function PlanCard(props: Props) {
   const { estimate } = plan;
   // Number boxes that hold something invalid right now ("", "0", "abc"), by name.
   const [invalidBoxes, setInvalidBoxes] = useState<Record<string, boolean>>({});
-  // True while the access-code pop-up is open (public demo only).
-  const [askingForCode, setAskingForCode] = useState(false);
+  // True while the pop-up after Create is open (repo link, and the access code on the public demo).
+  const [launchDialogOpen, setLaunchDialogOpen] = useState(false);
   const hasInvalidBox = Object.values(invalidBoxes).some(Boolean);
   // Answering uses the last reply, so wait for the newest one.
   const canChoose = editable && !updating;
@@ -70,6 +74,10 @@ export function PlanCard(props: Props) {
   // Honest counts: a change that was applied, and advice that changed nothing.
   const changesAccepted = answered.filter((answer) => answer.accepted && answer.change.applied).length;
   const tipsNoted = answered.filter((answer) => answer.accepted && !answer.change.applied).length;
+  // Lowered in the chat after Tailor's push-back ("1000 → 24 runs/day"), while it still is lower.
+  const loweredFrom = fields.runs_per_day_lowered_from;
+  const loweredInChat =
+    loweredFrom !== null && fields.runs_per_day < loweredFrom ? `${loweredFrom} → ${fields.runs_per_day} runs/day` : null;
   const ids = useId();
 
   function setBoxValidity(name: string, valid: boolean) {
@@ -190,23 +198,31 @@ export function PlanCard(props: Props) {
       {!suggestion && (
         <>
           <p className="fitted" aria-live="polite">
-            <strong>Fitted.</strong> {fittedSummary(changesAccepted, tipsNoted)} · ≈{" "}
+            <strong>Fitted.</strong> {fittedSummary(changesAccepted, tipsNoted, loweredInChat)} · ≈{" "}
             {dollars(estimate.cost_per_month_usd)} / month
           </p>
           <button
             type="button"
             disabled={!canLaunch}
-            onClick={() => (publicDemo ? setAskingForCode(true) : props.onLaunch())}
+            onClick={() => setLaunchDialogOpen(true)}
           >
             Create agent and do a first run
           </button>
-          {publicDemo && askingForCode && (
-            <AccessCodeDialog
-              note={publicDemoNote(publicDemo)}
-              onCancel={() => setAskingForCode(false)}
-              onSubmit={(accessCode) => {
-                setAskingForCode(false);
-                props.onLaunch(accessCode);
+          {launchDialogOpen && (
+            <LaunchDialog
+              note={
+                publicDemo
+                  ? publicDemoNote(publicDemo)
+                  : props.mockMode
+                    ? "Mock mode: nothing is created in Runta."
+                    : "This creates one billable agent in your Runta account."
+              }
+              needsAccessCode={publicDemo !== null}
+              initialRepoUrl={props.lastRepoUrl}
+              onCancel={() => setLaunchDialogOpen(false)}
+              onSubmit={(choices) => {
+                setLaunchDialogOpen(false);
+                props.onLaunch(choices);
               }}
             />
           )}
@@ -237,7 +253,6 @@ export function PlanCard(props: Props) {
           <dt>Lifetime</dt>
           <dd>
             {lifetimeLabel(fields)}
-            {fields.needs_state_is_assumed && ". Assumed: it needs nothing kept between runs (files, a login session, a cache)."}
           </dd>
           <dt>Size</dt>
           <dd>
@@ -287,8 +302,14 @@ export function PlanCard(props: Props) {
 }
 
 /** "1 change accepted · 1 tip noted", "No changes accepted". */
-function fittedSummary(changes: number, tips: number): string {
-  const changesText = changes === 0 ? "No changes accepted" : `${changes} change${changes === 1 ? "" : "s"} accepted`;
+/**
+ * "1 change accepted (1000 → 24 runs/day) · 1 tip noted". `loweredInChat` is the
+ * frequency the user lowered after the chat's push-back, which counts like [Accept].
+ */
+function fittedSummary(changes: number, tips: number, loweredInChat: string | null): string {
+  const total = changes + (loweredInChat ? 1 : 0);
+  let changesText = total === 0 ? "No changes accepted" : `${total} change${total === 1 ? "" : "s"} accepted`;
+  if (loweredInChat) changesText += ` (${loweredInChat})`;
   return tips === 0 ? changesText : `${changesText} · ${tips} tip${tips === 1 ? "" : "s"} noted`;
 }
 
@@ -393,7 +414,8 @@ function publicDemoRefusal(demo: PublicDemoStatus): string | null {
 /** What "Create" does on the public demo, said before the visitor clicks it. */
 function publicDemoNote(demo: PublicDemoStatus): string {
   return (
-    "This creates one real agent in Runta. It needs an access code, and the agent is deleted " +
-    `automatically ${demo.delete_after_minutes} minutes after it is created.`
+    "This creates one real agent in Runta. It needs an access code. On this demo the agent shuts " +
+    `down ${demo.shutdown_after_minutes} minutes after it is created, whatever the plan says, and is ` +
+    `deleted ${demo.delete_after_minutes} minutes after it is created.`
   );
 }

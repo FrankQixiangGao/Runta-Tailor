@@ -60,6 +60,20 @@ def mock_extract(message: str, pending: Slot | None) -> MessageFields:
     if re.search(r"\b(scrap\w*|crawl\w*)\b", text):
         task_kind = "scraping"
 
+    # How often the data changes, by a few keywords (the model judges this from what it knows).
+    data_changes, reason = "unknown", ""
+    if re.search(r"\b(weather|forecasts?|flights?)\b", text):
+        data_changes, reason = "hourly", "Weather models publish new forecasts about every hour."
+    elif re.search(r"\b(stocks?|crypto|metrics|scores?)\b", text):
+        data_changes, reason = "minutes", "Prices and metrics change every few minutes."
+    elif task_kind == "reading":
+        data_changes, reason = "daily", "Articles and digests usually change about once a day."
+
+    time_of_day = None
+    match = re.search(r"\b(?:every|each) (morning|afternoon|evening|night)\b", text)
+    if match:
+        time_of_day = match.group(1)
+
     # "$50" or "50 dollars"
     budget = re.search(r"\$\s*(\d+(?:\.\d+)?)", text) or re.search(r"(\d+(?:\.\d+)?)\s*(?:dollars|usd)", text)
     # "3 times a day", "3 time a day", "24 runs per day"
@@ -67,11 +81,15 @@ def mock_extract(message: str, pending: Slot | None) -> MessageFields:
     twice = re.search(r"\btwice\b", text)
     hourly = re.search(r"\b(hourly|every hour)\b", text)
     daily = re.search(r"\b(daily|nightly|once a day|every (day|night|morning|evening))\b", text)
+    # "ten times a day": the small number words people write out.
+    words_runs = re.search(r"\b(two|three|four|five|six|seven|eight|nine|ten|twelve|twenty)\s+times?\s+(?:a|per)\s+day\b", text)
 
     budget_usd = float(budget.group(1)) if budget else None
     runs_per_day = None
     if runs:
         runs_per_day = int(runs.group(1))
+    elif words_runs:
+        runs_per_day = NUMBER_WORDS[words_runs.group(1)]
     elif twice:  # checked before "daily", which "twice daily" also contains
         runs_per_day = 2
     elif hourly:
@@ -89,18 +107,6 @@ def mock_extract(message: str, pending: Slot | None) -> MessageFields:
         if pending == "runs_per_day":
             runs_per_day = number
 
-    # Must it keep anything between runs? Answered yes or no to our question, or
-    # said outright; the usual one-shot jobs start fresh; otherwise unknown.
-    needs_state = None
-    if pending == "needs_state" and re.match(r"(yes|yeah|yep|sure)\b", text):
-        needs_state = True
-    elif pending == "needs_state" and re.match(r"(no|nope|nothing)\b", text):
-        needs_state = False
-    elif re.search(r"\b(remember|cache|session|keep (its |the )?(files|state|login))\b", text):
-        needs_state = True
-    elif has_task and re.search(r"\b(summar\w*|digest|scrap\w*|crawl\w*|tests?|report)\b", text):
-        needs_state = False
-
     needs_credentials = True if re.search(r"\b(inbox|e-?mails?|gmail|api keys?|tokens?|passwords?|logins?|repos?)\b", text) else None
     target_domains = re.findall(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|co)\b", text)
 
@@ -110,14 +116,19 @@ def mock_extract(message: str, pending: Slot | None) -> MessageFields:
             "task_size": task_size,
             "usage": usage,
             "task_kind": task_kind,
+            "data_changes": data_changes,
+            "data_changes_reason": reason,
+            "time_of_day": time_of_day,
             "runs_per_day": runs_per_day,
             "budget_usd": budget_usd,
             "no_budget": bool(re.search(r"\bno (budget|limit)\b|\bunlimited\b", text)),
-            "needs_state": needs_state,
             "needs_credentials": needs_credentials,
             "target_domains": target_domains,
         }
     )
+
+
+NUMBER_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twelve": 12, "twenty": 20}
 
 
 def _first_number(text: str) -> float | None:
@@ -140,6 +151,7 @@ class MockRunta:
         self._revision = 2
         self._runtime_checks = 0
         self._run_checks = 0
+        self._prompt = ""
 
     def list_model_providers(self) -> list[dict]:
         if not self._has_provider:
@@ -161,11 +173,18 @@ class MockRunta:
         return self._runtime("running")
 
     def create_run(self, agent_id: str, prompt: str) -> dict:
+        self._prompt = prompt
         return {"id": "mock-run", "status": "queued"}
 
     def get_run(self, agent_id: str, run_id: str) -> dict:
         self._run_checks += 1
-        return {"id": run_id, "status": "finished" if self._run_checks > 1 else "running"}
+        if self._run_checks > 1:
+            if self._prompt and "git clone" in self._prompt:
+                # A visitor's repo: there is no real agent here, so say so in the "summary".
+                return {"id": run_id, "status": "finished", "result": "(Mock mode: no real agent read this repo.)"}
+            # What the recorded run replied: the number of objects in the printed array.
+            return {"id": run_id, "status": "finished", "result": "200"}
+        return {"id": run_id, "status": "running"}
 
     def get_token_savings(self, runtime_id: str) -> dict:
         # The savings event recorded on 2026-12-05: 5,005 of 33,864 tokens (about 15%).
