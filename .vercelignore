@@ -1,0 +1,19 @@
+# Vercel only needs the page source (frontend/, whose vercel.json it reads because the
+# project's Root Directory is frontend). Above all, never upload the keys.
+.env
+.env.*
+.venv
+.git
+.pytest_cache
+**/__pycache__
+*.egg-info
+backend
+tests
+docs
+public
+frontend/node_modules
+deploy
+.dockerignore
+frontend/dist
+Makefile
+runta_tailor.egg-info

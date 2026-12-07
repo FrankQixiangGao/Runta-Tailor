@@ -1,0 +1,8 @@
+# Builds the API image with deploy/Dockerfile and pushes it to Artifact Registry.
+# Run by deploy/deploy.sh (gcloud builds submit --config deploy/cloudbuild.yaml .),
+# which then deploys the image to Cloud Run. _IMAGE is passed in by that script.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "deploy/Dockerfile", "-t", "${_IMAGE}", "."]
+images:
+  - "${_IMAGE}"

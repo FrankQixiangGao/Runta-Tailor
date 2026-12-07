@@ -1,19 +1,21 @@
 // The result of the first run: what Runta reported, and the cost estimate.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { compressedRequests, dollars, estimateLabel, overBudgetText, runsLabel } from "../format";
 import type { LaunchResult, Plan, Status } from "../types";
 
 interface Props {
   plan: Plan;
   result: LaunchResult;
+  /** When the public demo deletes this agent (ISO time); null when run locally. */
+  deletesAt: string | null;
   status: Status;
   onShare: () => void;
   /** Back to the dashboard, where the new runtime is listed with its estimate. */
   onBackToDashboard: () => void;
 }
 
-export function ResultCard({ plan, result, status, onShare, onBackToDashboard }: Props) {
+export function ResultCard({ plan, result, deletesAt, status, onShare, onBackToDashboard }: Props) {
   const { estimate, fields } = plan;
   const overBudget = overBudgetText(estimate);
   // One report per result is enough, so the button works once.
@@ -37,17 +39,21 @@ export function ResultCard({ plan, result, status, onShare, onBackToDashboard }:
       </p>
       {overBudget && <p className="warning">{overBudget}</p>}
 
-      <p className="muted">
-        Agent id: {result.agent_id}. It stays in your Runta account, and is billed, until you delete it in the{" "}
-        {/* The real dashboard: the one this page opens on is only a mock. */}
-        <a href={status.dashboard_url} target="_blank" rel="noopener noreferrer">
-          Runta dashboard
-        </a>
-        .{" "}
-        {result.applied_auto_shutdown_policy.mode === "enabled"
-          ? "After auto-shutdown it stays off; whether a new run restarts it by itself has not been verified."
-          : "Whether a suspended agent wakes up by itself for a new run has not been verified."}
-      </p>
+      {deletesAt ? (
+        <DeletionNotice agentId={result.agent_id} deletesAt={deletesAt} />
+      ) : (
+        <p className="muted">
+          Agent id: {result.agent_id}. It stays in your Runta account, and is billed, until you delete it in the{" "}
+          {/* The real dashboard: the one this page opens on is only a mock. */}
+          <a href={status.dashboard_url} target="_blank" rel="noopener noreferrer">
+            Runta dashboard
+          </a>
+          .{" "}
+          {result.applied_auto_shutdown_policy.mode === "enabled"
+            ? "After auto-shutdown it stays off; whether a new run restarts it by itself has not been verified."
+            : "Whether a suspended agent wakes up by itself for a new run has not been verified."}
+        </p>
+      )}
 
       <button
         type="button"
@@ -100,5 +106,28 @@ function SavingsSummary({ result, mockMode }: { result: LaunchResult; mockMode: 
       <p className="savings neutral">Runta reported no token savings for this run</p>
       <p className="muted">Savings depend on the output of the task (JSON, logs, diffs, search results).</p>
     </>
+  );
+}
+
+/**
+ * Public demo only: the agent is deleted automatically, so say when, and count down.
+ * The deletion itself is done by the server's clean-up job, not by this page: it
+ * happens even if the page is closed.
+ */
+function DeletionNotice({ agentId, deletesAt }: { agentId: string; deletesAt: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  const at = new Date(deletesAt);
+  const minutesLeft = Math.ceil((at.getTime() - now) / 60_000);
+  const clock = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return (
+    <p className="warning" role="status">
+      Demo agent {agentId} will be deleted automatically at {clock}
+      {minutesLeft > 0 ? ` (in about ${minutesLeft} min).` : " (any moment now)."} The clean-up runs every few
+      minutes, so it may happen a little later.
+    </p>
   );
 }

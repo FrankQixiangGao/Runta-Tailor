@@ -1,27 +1,55 @@
-// Calls to our own local backend. Same origin only: the page never talks to
-// Runta or Anthropic directly and never sees an API key.
+// Calls to our own backend (its API is under /v1; see /v1/docs). The page never
+// talks to Runta or Anthropic directly and never sees an API key.
+//
+// Locally the backend serves this page, so the address is the page's own ("").
+// The public demo's page is on Vercel and the backend on Cloud Run: there the
+// build sets VITE_API_BASE_URL to the Cloud Run address.
 
-import type { ChatReply, ChatState, LaunchResult, Plan, PlanReply, Status, TaskFields, Topic } from "./types";
+import type { ApiErrorBody, ChatReply, ChatState, Launch, PlanReply, Status, TaskFields, Topic } from "./types";
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+
+/** A request the backend refused, with its error code, so the page can act on the code. */
+export class ApiRequestError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly retryable: boolean;
+
+  constructor(error: ApiErrorBody, status: number) {
+    super(error.message);
+    this.status = status;
+    this.code = error.code;
+    this.retryable = error.retryable;
+  }
+}
 
 export const OUTDATED_SERVER =
   "The server running now is older than this page. Stop it, start it again (for example `make mock`), and reload the page.";
 
-async function request<T>(path: string, body?: unknown): Promise<T> {
-  const options: RequestInit = body
-    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-    : {};
-  const response = await fetch(path, options);
+async function request<T>(path: string, init: { body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
+  const options: RequestInit =
+    init.body === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...init.headers },
+          body: JSON.stringify(init.body),
+        };
+  const response = await fetch(API_BASE + path, options);
   // Every answer from our backend is JSON; anything else means it is not running properly.
   const data = await response.json().catch(() => ({}));
-  // A 404 with no message of ours: this page is newer than the server that is running.
+  // A 404 with no error of ours: this page is newer than the server that is running.
   if (response.status === 404 && data.error === undefined) throw new Error(OUTDATED_SERVER);
-  if (!response.ok) throw new Error(data.error ?? "Request failed.");
+  if (!response.ok) {
+    const error: ApiErrorBody = data.error ?? { code: "unknown", message: "Request failed.", retryable: false };
+    throw new ApiRequestError(error, response.status);
+  }
   return data as T;
 }
 
-/** Is this mock mode, and is a model provider set up in Runta? */
+/** Is this mock mode, is a model provider set up in Runta, and the public demo's rules. */
 export function getStatus(): Promise<Status> {
-  return request("/api/status");
+  return request("/v1/status");
 }
 
 /**
@@ -29,7 +57,7 @@ export function getStatus(): Promise<Status> {
  * with the state from the last reply, and keep the state that comes back.
  */
 export function sendChat(message: string, state: ChatState): Promise<ChatReply> {
-  return request("/api/chat", { message, state });
+  return request("/v1/chat", { body: { message, state } });
 }
 
 /**
@@ -37,13 +65,25 @@ export function sendChat(message: string, state: ChatState): Promise<ChatReply> 
  * an answer to a suggestion. `answered` are the topics already answered. Creates nothing.
  */
 export function getPlan(fields: TaskFields, answered: Topic[]): Promise<PlanReply> {
-  return request("/api/plan", { fields, answered });
+  return request("/v1/plans", { body: { fields, answered } });
 }
 
 /**
- * Creates the agent and does the first run. Only the task fields are sent: the
- * backend rebuilds the plan itself, so the page cannot choose sizes or policies.
+ * Starts creating the agent and its first run. Answers at once; follow it with
+ * getLaunch. Only the task fields are sent: the backend rebuilds the plan itself,
+ * so the page cannot choose sizes or policies.
+ *
+ * `idempotencyKey` is made once per click: sending it again returns the same
+ * launch, so a retry can never create a second agent. `accessCode` is needed only
+ * on the public demo.
  */
-export function launch(fields: TaskFields): Promise<{ plan: Plan; result: LaunchResult }> {
-  return request("/api/launch", { fields });
+export function startLaunch(fields: TaskFields, idempotencyKey: string, accessCode?: string): Promise<Launch> {
+  const headers: Record<string, string> = { "Idempotency-Key": idempotencyKey };
+  if (accessCode !== undefined) headers.Authorization = `Bearer ${accessCode}`;
+  return request("/v1/launches", { body: { fields }, headers });
+}
+
+/** How a launch is doing. */
+export function getLaunch(id: string): Promise<Launch> {
+  return request(`/v1/launches/${encodeURIComponent(id)}`);
 }

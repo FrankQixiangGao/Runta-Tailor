@@ -8,7 +8,7 @@ ESTIMATES, not measurements.
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from backend.planning import pricing
 
@@ -61,18 +61,24 @@ class TaskFields(BaseModel):
     # The websites it works with, when the user named them. Used by suggest.py.
     target_domains: list[Domain] = Field(default_factory=list, max_length=MAX_DOMAINS)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _assume_default_runs_per_day(cls, data):
+        """No frequency given -> assume the default, and remember that we assumed it.
+
+        Done here, before the checks, so every way in (the chat, a request body)
+        gets the same rule."""
+        if isinstance(data, dict) and data.get("runs_per_day") is None:
+            return {**data, "runs_per_day": DEFAULT_RUNS_PER_DAY, "runs_per_day_is_default": True}
+        return data
+
 
 def parse_task_fields(raw: dict) -> TaskFields:
     """Checks untrusted input (model output or a browser request).
 
     Raises pydantic.ValidationError (a ValueError) on anything unexpected.
     """
-    data = dict(raw)
-    # No frequency given -> assume the default, and remember that we assumed it.
-    if data.get("runs_per_day") is None:
-        data["runs_per_day"] = DEFAULT_RUNS_PER_DAY
-        data["runs_per_day_is_default"] = True
-    return TaskFields.model_validate(data)
+    return TaskFields.model_validate(raw)
 
 
 # ---------------------------------------------------------------------------

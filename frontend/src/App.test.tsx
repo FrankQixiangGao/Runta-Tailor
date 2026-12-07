@@ -20,6 +20,7 @@ beforeEach(() => {
     prices_as_of: "2026-12-05",
     idle_billing_note: "based on Runta's daily billing, Dec 3-5; not confirmed by Runta",
     greeting: "Hi! I'm Tailor.",
+    public_demo: null,
   });
 });
 

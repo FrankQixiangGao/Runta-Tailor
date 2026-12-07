@@ -46,7 +46,7 @@ MAX_DISK_GIB = 256
 # For each state, the set of resources that cost money while a runtime is in it.
 # - running: all three. These are the three metrics in the billing breakdown.
 # - suspended and off (shut down): nothing.
-#   Source: Runta's own billing (GET .../billing/usage, read 2026-12-05, docs/api-spike.md)
+#   Source: Runta's own billing (GET .../billing/usage, read 2026-12-05)
 #   for one runtime (4 vCPU, 1 GiB, 48 GiB) that ran part of the time and was paused the
 #   rest. Over the 7-day window it was billed 374.22 vCPU-hours (= 93.6 h at 4 vCPU),
 #   93.63 GiB-hours of memory (= 93.6 h at 1 GiB) and 4494.75 GiB-hours of disk (= 93.6 h

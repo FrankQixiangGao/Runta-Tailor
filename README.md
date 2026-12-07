@@ -144,7 +144,15 @@ True in both modes:
 - **Check for a model provider first.** An agent cannot run without one and the API
   cannot create one, so the user is sent to the dashboard before any time is spent.
 - **Show the plan before creating anything.** Creating costs money, so it takes an
-  explicit click, works once per plan, and only one launch runs at a time.
+  explicit click and works once per plan.
+- **A launch is a background job the page follows.** It takes one to six minutes, too
+  long to hold one HTTP request open: `POST /v1/launches` answers at once (202) with an
+  id, and the page asks `GET /v1/launches/{id}` every two seconds, showing each step. A
+  reload picks the launch up again. Every launch carries an `Idempotency-Key`, so a retry
+  or a double click returns the same launch and can never create a second agent.
+- **One error shape.** Every error is `{"error": {"code", "message", "retryable"}}`, with
+  `Retry-After` on 429. The page acts on `code`, never on the text. The API describes
+  itself at `/v1/docs`.
 - **Auto-shutdown = one run + 30 minutes**, for the "shut down after each run" and trial
   lifetimes. It is a cutoff counted from when the runtime starts, so a fixed short value
   would cut long tasks off midway. Always-on plans suspend when idle and never shut down.
@@ -158,7 +166,7 @@ True in both modes:
 
 ## Key tests
 
-`make test` runs 184 backend tests and 28 page tests. None touches the network. Worth
+`make test` runs the backend and page tests. None touches the network. Worth
 reading:
 
 - `tests/api/test_routes.py::test_status_then_chat_then_launch`: status, chat and launch
@@ -173,19 +181,24 @@ reading:
   whether Runta accepted.
 - `tests/api/test_routes.py::test_rejects_requests_from_another_website`: another site
   open in the browser cannot make this server create agents.
-- `frontend/src/Tailor.test.tsx` "lets a plan be launched only once": a double click
-  cannot create two agents.
+- `tests/api/test_routes.py::test_the_same_idempotency_key_never_creates_a_second_agent`:
+  a retry returns the launch that exists.
+- `frontend/src/Tailor.test.tsx` "after a reload, picks up the launch that was running":
+  closing the tab does not lose a launch.
 
 ## Where things live
 
 ```
 backend/             Python backend
   server.py          START HERE: reads all settings, picks mock or live, starts the server
-  api/               routes.py (the 4 endpoints) and security.py (checks on every request)
+  api/               routes.py (the /v1 endpoints), launches.py (launches as background jobs),
+                     errors.py (the one error shape), security.py (checks on every request),
+                     public_demo.py (the public deploy's protections)
   planning/          extract.py (the one Claude call), conversation.py (what to ask next),
                      sizing.py (sizes and policies), pricing.py (prices),
                      suggest.py (Tailor's suggestions)
-  runta/             client.py (one method per Runta call), flow.py (the launch steps)
+  runta/             client.py (one method per Runta call), flow.py (the launch steps),
+                     launch_store.py and ledger.py (memory locally, Firestore on Cloud Run)
   mock.py            offline stand-ins for Claude and Runta
 tests/               pytest, same folders as backend/
 frontend/src/        the page: App.tsx (mock dashboard <-> Tailor), Tailor.tsx (START HERE:
@@ -194,11 +207,19 @@ frontend/src/        the page: App.tsx (mock dashboard <-> Tailor), Tailor.tsx (
 frontend/vite.config.ts  build output and the dev proxy
 public/              the built page (made by `make build`, gitignored); the server serves this
 docs/                conversation-spec.md: how Tailor talks, the rules the code follows
+deploy/              the public demo: deploy.sh, Dockerfile, cloudbuild.yaml, deploy.md
 Makefile             every command
-pyproject.toml       Python dependencies; .env.example lists every setting
+pyproject.toml       Python dependencies; .env.example lists every local setting
 ```
 
 Every source file starts with a short comment saying what it is for and why.
+
+## Public demo (Cloud Run + Vercel)
+
+A public, LIVE deploy: the page on Vercel, the API on Cloud Run with
+`PUBLIC_DEPLOY=1`. Creating an agent needs an access code, launches are capped
+(3 a day, 10 in total), every demo agent is deleted 30 minutes after it is created,
+and `LAUNCH_ENABLED=0` switches launches off. Steps and controls: [deploy/deploy.md](deploy/deploy.md); redeploy with `deploy/deploy.sh`.
 
 ## Keys and safety
 

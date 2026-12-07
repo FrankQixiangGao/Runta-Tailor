@@ -7,6 +7,7 @@
 // This component only draws: Tailor.tsx asks the backend to recompute after a change.
 
 import { useEffect, useId, useState } from "react";
+import { AccessCodeDialog } from "./AccessCodeDialog";
 import {
   budgetFitText,
   describeShutdown,
@@ -19,7 +20,7 @@ import {
   LIFETIMES,
   lifetimeOf,
 } from "../format";
-import type { Answer, Plan, Suggestion, TaskFields, TaskSize } from "../types";
+import type { Answer, Plan, PublicDemoStatus, Suggestion, TaskFields, TaskSize } from "../types";
 
 // The same limits the backend checks (backend/planning/sizing.py).
 const MAX_RUNS_PER_DAY = 1000;
@@ -35,7 +36,7 @@ interface Props {
   /** The suggestions answered so far. */
   answered: Answer[];
   pricesAsOf: string;
-  /** Where the "idle time costs nothing" assumption comes from (from /api/status). */
+  /** Where the "idle time costs nothing" assumption comes from (from /v1/status). */
   idleBillingNote: string;
   /** False once this plan was launched, replaced by a newer one, or while busy. */
   editable: boolean;
@@ -44,19 +45,26 @@ interface Props {
   onChangeFields: (fields: TaskFields) => void;
   /** "Accept" (true) or "Keep mine" (false) on the current suggestion. */
   onAnswer: (accepted: boolean) => void;
-  onLaunch: () => void;
+  /** The public demo's rules; null when running locally. */
+  publicDemo: PublicDemoStatus | null;
+  /** `accessCode` is given only on the public demo. */
+  onLaunch: (accessCode?: string) => void;
 }
 
 export function PlanCard(props: Props) {
-  const { fields, plan, suggestion, answered, pricesAsOf, idleBillingNote, editable, updating } = props;
+  const { fields, plan, suggestion, answered, pricesAsOf, idleBillingNote, editable, updating, publicDemo } = props;
   const { estimate } = plan;
   // Number boxes that hold something invalid right now ("", "0", "abc"), by name.
   const [invalidBoxes, setInvalidBoxes] = useState<Record<string, boolean>>({});
+  // True while the access-code pop-up is open (public demo only).
+  const [askingForCode, setAskingForCode] = useState(false);
   const hasInvalidBox = Object.values(invalidBoxes).some(Boolean);
   // Answering uses the last reply, so wait for the newest one.
   const canChoose = editable && !updating;
+  // The public demo may be switched off or out of launches.
+  const demoRefusal = publicDemo ? publicDemoRefusal(publicDemo) : null;
   // Create sends `plan`, so it must match what the card shows.
-  const canLaunch = canChoose && !hasInvalidBox;
+  const canLaunch = canChoose && !hasInvalidBox && demoRefusal === null;
   const saving = savingText(estimate);
   const budgetFit = budgetFitText(estimate);
   // Honest counts: a change that was applied, and advice that changed nothing.
@@ -185,10 +193,28 @@ export function PlanCard(props: Props) {
             <strong>Fitted.</strong> {fittedSummary(changesAccepted, tipsNoted)} · ≈{" "}
             {dollars(estimate.cost_per_month_usd)} / month
           </p>
-          <button type="button" disabled={!canLaunch} onClick={props.onLaunch}>
+          <button
+            type="button"
+            disabled={!canLaunch}
+            onClick={() => (publicDemo ? setAskingForCode(true) : props.onLaunch())}
+          >
             Create agent and do a first run
           </button>
-          <p className="muted">In live mode this creates one billable agent in your Runta account.</p>
+          {publicDemo && askingForCode && (
+            <AccessCodeDialog
+              note={publicDemoNote(publicDemo)}
+              onCancel={() => setAskingForCode(false)}
+              onSubmit={(accessCode) => {
+                setAskingForCode(false);
+                props.onLaunch(accessCode);
+              }}
+            />
+          )}
+          {publicDemo ? (
+            <p className="muted">{demoRefusal ?? publicDemoNote(publicDemo)}</p>
+          ) : (
+            <p className="muted">In live mode this creates one billable agent in your Runta account.</p>
+          )}
         </>
       )}
       {editable && hasInvalidBox && (
@@ -355,4 +381,19 @@ function NumberInput(props: NumberInputProps) {
 /** "" -> null, "12" -> 12, "abc" -> NaN (never valid). */
 function parse(text: string): number | null {
   return text.trim() === "" ? null : Number(text);
+}
+
+/** Why the public demo cannot create an agent right now, or null when it can. */
+function publicDemoRefusal(demo: PublicDemoStatus): string | null {
+  if (!demo.launch_enabled) return "Creating agents is switched off for this demo right now.";
+  if (demo.launches_left === 0) return "This demo has created as many agents as it may for now. Please try again tomorrow.";
+  return null;
+}
+
+/** What "Create" does on the public demo, said before the visitor clicks it. */
+function publicDemoNote(demo: PublicDemoStatus): string {
+  return (
+    "This creates one real agent in Runta. It needs an access code, and the agent is deleted " +
+    `automatically ${demo.delete_after_minutes} minutes after it is created.`
+  );
 }

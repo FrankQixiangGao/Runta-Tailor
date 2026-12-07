@@ -9,7 +9,7 @@ against the real client (live mode) and the in-memory fake (mock mode and tests)
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 
 import httpx
 from pydantic import BaseModel
@@ -43,6 +43,9 @@ python3 -c 'import json; print(json.dumps([{"id": i, "name": "item", "status": "
 Then reply with only the number of objects in the printed JSON array. Do nothing else."""
 
 AGENT_NAME = "runta-tailor"
+
+# The steps of a launch, in order, as `on_step` reports them (and the page shows them).
+Step = Literal["creating_agent", "starting_runtime", "applying_policy", "first_run", "reading_savings"]
 
 
 @dataclass(frozen=True)
@@ -109,7 +112,20 @@ class _StepFailed(Exception):
     """A step failed for a reason we describe ourselves. The message is safe to show."""
 
 
-def launch(api: RuntaApi, plan: Plan, timing: Timing) -> LaunchResult:
+def launch(
+    api: RuntaApi,
+    plan: Plan,
+    timing: Timing,
+    on_created: Callable[[str], None] = lambda agent_id: None,
+    on_step: Callable[[Step], None] = lambda step: None,
+) -> LaunchResult:
+    """Creates an agent, applies the budget policy, does one sample run and reads
+    the token savings.
+
+    `on_created` is told the agent id as soon as Runta confirms the agent. The
+    public demo uses it to write the agent down for deletion before anything else
+    can go wrong (see ledger.py). `on_step` is told each step as it starts, so the
+    page can show progress."""
     # 1. An agent needs a model provider, and the API cannot create one.
     providers = api.list_model_providers()
     if not providers:
@@ -120,6 +136,7 @@ def launch(api: RuntaApi, plan: Plan, timing: Timing) -> LaunchResult:
     #    If the request may have reached Runta but we got no clear answer (a timeout,
     #    a dropped connection, a 5xx such as the gateway 504 seen in the API test), an agent
     #    may exist even though we have no id for it. Only a 4xx is a clear "no".
+    on_step("creating_agent")
     try:
         agent = api.create_agent(AGENT_NAME, providers[0]["id"])
     except httpx.TransportError as error:
@@ -131,7 +148,11 @@ def launch(api: RuntaApi, plan: Plan, timing: Timing) -> LaunchResult:
     agent_id = agent["id"]
 
     try:
+        # Inside the try: if writing it down fails, the agent is deleted right away.
+        on_created(agent_id)
+
         # 3. Wait until the runtime is up. We also need its current revision for the PATCH.
+        on_step("starting_runtime")
         runtime = _poll_until(
             read=lambda: api.get_runtime(agent["runtime_id"]),
             is_done=lambda r: r["status"] == "running",
@@ -140,6 +161,7 @@ def launch(api: RuntaApi, plan: Plan, timing: Timing) -> LaunchResult:
         )
 
         # 4. Apply the plan's suspend / shutdown policy and turn on all token saving.
+        on_step("applying_policy")
         patched = api.patch_runtime_policy(
             agent["runtime_id"],
             runtime["revision"],
@@ -156,6 +178,7 @@ def launch(api: RuntaApi, plan: Plan, timing: Timing) -> LaunchResult:
         )
 
         # 5. One run, then wait for it to end.
+        on_step("first_run")
         run = api.create_run(agent_id, SAMPLE_RUN_PROMPT)
         finished = _poll_until(
             read=lambda: api.get_run(agent_id, run["id"]),
@@ -174,6 +197,7 @@ def launch(api: RuntaApi, plan: Plan, timing: Timing) -> LaunchResult:
 
     # 6. Read what Runta reports it saved. From here on the agent is set up and the
     #    run succeeded, so a failure to read the numbers must NOT delete the agent.
+    on_step("reading_savings")
     try:
         savings = _read_savings(api, agent["runtime_id"], timing)
         savings_read_failed = False

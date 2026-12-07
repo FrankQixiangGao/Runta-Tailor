@@ -32,7 +32,7 @@ def test_suspended_and_off_cost_nothing():
 
 
 def test_the_idle_assumption_matches_runtas_billing():
-    # docs/api-spike.md, billing/usage over 7 days, for a 4 vCPU, 1 GiB, 48 GiB runtime that
+    # Runta's billing/usage over 7 days (read 2026-12-05), for a 4 vCPU, 1 GiB, 48 GiB runtime that
     # ran part of the time and was paused the rest (size from the dashboard, 2026-12-06).
     vcpu_hours, memory_gib_hours, disk_gib_hours = 374.222777777777778, 93.633126695963543, 4494.74666666666664
     hours_running = vcpu_hours / 4

@@ -12,7 +12,17 @@ import { Confetti } from "./components/Confetti";
 import { MessageList } from "./components/MessageList";
 import { ProviderMissing } from "./components/ProviderMissing";
 import { buildReport } from "./format";
-import type { Answer, ChatState, CreatedRuntime, LaunchResult, Message, NewMessage, Plan, Status, TaskFields } from "./types";
+import {
+  endedLongAgo,
+  followLaunch,
+  forgetLaunch,
+  mayHaveReachedServer,
+  rememberLaunch,
+  rememberedLaunchId,
+  startLaunch,
+  stepText,
+} from "./launches";
+import type { Answer, ChatState, CreatedRuntime, Launch, LaunchResult, Message, NewMessage, Plan, Status, TaskFields } from "./types";
 
 type PlanMessage = Extract<Message, { kind: "plan" }>;
 
@@ -56,6 +66,11 @@ export function Tailor({ onExit, onCreated }: Props) {
   const hasGreeted = useRef(false);
   // Counts plan recomputes, so an older answer that arrives late cannot overwrite a newer one.
   const latestRecompute = useRef(0);
+  // One Idempotency-Key per plan card and settings, so pressing Create again for the
+  // same plan (after a lost answer) asks for the same launch, never a second agent.
+  const launchKeys = useRef(new Map<string, string>());
+  // True once a launch left running by an earlier visit has been picked up.
+  const hasResumed = useRef(false);
 
   function addMessage(message: NewMessage): number {
     const id = nextId.current++;
@@ -91,6 +106,12 @@ export function Tailor({ onExit, onCreated }: Props) {
   }
   useEffect(() => {
     void checkStatus();
+    // A launch was still running when this page was closed or reloaded: follow it again.
+    const runningLaunchId = rememberedLaunchId();
+    if (runningLaunchId && !hasResumed.current) {
+      hasResumed.current = true;
+      void follow(runningLaunchId, undefined, true);
+    }
   }, []);
 
   // Step 1: the user sends a message. The backend reads it for the task, the
@@ -164,23 +185,65 @@ export function Tailor({ onExit, onCreated }: Props) {
     void recomputePlan(planId, fields, [...card.answered, { change, accepted }]);
   }
 
-  // Step 2: create the agent and do the first run. Slow in live mode.
-  async function handleLaunch(plan: Plan) {
-    setLaunchablePlanId(null); // one plan, one launch, whether it works or not
-    setBusyText(
-      "Working… creating the agent, applying the policies and doing one sample run. " +
-        "In live mode this usually takes one to two minutes, and up to about six. Please keep this page open.",
-    );
+  // Step 2: create the agent and do the first run. The backend does it in the
+  // background (one to six minutes in live mode); the page follows its steps.
+  async function handleLaunch(planId: number, plan: Plan, accessCode?: string) {
+    setLaunchablePlanId(null); // one plan, one launch
+    setBusyText(stepText(null));
+    const settings = `${planId}:${JSON.stringify(plan.fields)}`;
+    const key = launchKeys.current.get(settings) ?? crypto.randomUUID();
+    launchKeys.current.set(settings, key);
+    let started: Launch;
     try {
-      const launched = await api.launch(plan.fields);
-      addMessage({ kind: "assistant", text: "Your agent is set up and the first run is done." });
-      addMessage({ kind: "result", plan: launched.plan, result: launched.result });
-      setShowConfetti(true);
-      onCreated({ agentId: launched.result.agent_id, plan: launched.plan });
+      started = await startLaunch(() => api.startLaunch(plan.fields, key, accessCode));
     } catch (error) {
-      addMessage({ kind: "error", text: `${errorText(error)} To try again, describe the task again.` });
+      addMessage({
+        kind: "error",
+        text: mayHaveReachedServer(error)
+          ? "Could not reach the server, so it is not clear whether the setup started. " +
+            "Press Create again to check: it cannot create a second agent."
+          : errorText(error), // refused before anything started (wrong code, a limit, ...)
+      });
+      // Either way the same plan may be tried again, with the same key.
+      setLaunchablePlanId(planId);
+      setBusyText(null);
+      void checkStatus(); // a refusal may mean the demo is out of launches
+      return;
+    }
+    rememberLaunch(started.id);
+    await follow(started.id, started);
+  }
+
+  /**
+   * Shows a launch's steps until it ends, then its result. `resumed` is true for a
+   * launch picked up after a reload, which is only shown if it ended recently.
+   */
+  async function follow(id: string, known?: Launch, resumed = false) {
+    setBusyText(stepText(known?.step ?? null));
+    try {
+      const ended = await followLaunch(id, (update) => setBusyText(stepText(update.step)), known);
+      forgetLaunch();
+      if (resumed && endedLongAgo(ended)) {
+        // Found in the browser long after it ended: old news, not a new result.
+      } else if (ended.status === "succeeded" && ended.result) {
+        addMessage({ kind: "assistant", text: "Your agent is set up and the first run is done." });
+        addMessage({ kind: "result", plan: ended.plan, result: ended.result, deletesAt: ended.deletes_at });
+        setShowConfetti(true);
+        onCreated({ agentId: ended.result.agent_id, plan: ended.plan });
+      } else {
+        addMessage({ kind: "error", text: `${ended.error?.message ?? "Setup failed."} To try again, describe the task again.` });
+      }
+    } catch (error) {
+      // An unknown launch is over for good; losing touch is not (a reload picks it up).
+      if (error instanceof api.ApiRequestError) {
+        forgetLaunch();
+        if (resumed) return; // an old id from an earlier visit: nothing to say
+      }
+      addMessage({ kind: "error", text: errorText(error) });
     } finally {
       setBusyText(null);
+      // Re-read the status: on the public demo, a launch uses one of the launches left.
+      void checkStatus();
     }
   }
 
@@ -217,6 +280,14 @@ export function Tailor({ onExit, onCreated }: Props) {
       {status?.mock_mode && (
         <p className="banner">
           MOCK MODE: no calls to Runta or Anthropic. Savings numbers are canned from a recorded run on 2026-12-05.
+        </p>
+      )}
+
+      {/* Only on the public demo: say what is real and what protects it. */}
+      {status?.public_demo && (
+        <p className="banner">
+          PUBLIC DEMO: the chat and the plan are open to everyone. Creating an agent is real (it runs in Runta), needs
+          an access code, and the agent is deleted {status.public_demo.delete_after_minutes} minutes later.
         </p>
       )}
 
