@@ -1,9 +1,10 @@
 // The conversation: one element per message, in order.
-// Assistant turns are plain text, user turns sit in a bubble, and plans, results
-// and reports are cards.
+// Assistant turns have the tailor's face and are typed out, user turns sit in a
+// bubble, and plans, results and reports are cards.
 
 import { useEffect, useRef } from "react";
 import type { LaunchResult, Message, Plan, Status } from "../types";
+import { AssistantTurn } from "./AssistantTurn";
 import { PlanCard } from "./PlanCard";
 import { ReportCard } from "./ReportCard";
 import { ResultCard } from "./ResultCard";
@@ -52,8 +53,10 @@ export function MessageList({ messages, busyText, status, launchablePlanId, onLa
             );
           case "report":
             return <ReportCard key={message.id} text={message.text} />;
+          case "assistant":
+            return <AssistantTurn key={message.id} text={message.text} />;
           default:
-            // "user", "assistant" or "error": a line of text styled by its kind.
+            // "user" or "error": a line of text styled by its kind.
             return (
               <p key={message.id} className={`turn ${message.kind}`}>
                 {message.text}

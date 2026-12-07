@@ -29,7 +29,8 @@ make mock
 Open http://localhost:5178. No keys, no network. What you will see:
 
 1. A chat with three example tasks. Pick one, or type your own.
-2. A follow-up question if the budget or frequency is missing, then a plan card.
+2. A greeting if the message has no task yet ("Hi"). A follow-up question if the frequency or
+   budget is missing (frequency first), then a plan card.
 3. After "Create agent and do a first run": the savings, the monthly estimate, and a
    "Share with your manager" report.
 
@@ -89,7 +90,7 @@ True in both modes:
 
 ## Key tests
 
-`make test` runs 78 backend tests and 10 page tests. None touches the network. Five
+`make test` runs 85 backend tests and 15 page tests. None touches the network. Five
 worth reading:
 
 - `tests/api/test_routes.py::test_status_then_chat_then_launch`: the whole flow works

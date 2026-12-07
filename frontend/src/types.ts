@@ -25,6 +25,8 @@ export type ShutdownPolicy = { mode: "disabled" } | { mode: "enabled"; after_sec
 export interface CostEstimate {
   cost_per_day_usd: number;
   cost_per_month_usd: number;
+  /** The same size running 24 hours a day with no auto-suspend, for comparison. */
+  always_on_cost_per_month_usd: number;
   budget_usd: number | null;
   over_budget: boolean;
   days_budget_lasts: number | null;
@@ -61,10 +63,11 @@ export interface LaunchResult {
 /** The fields the chat may ask a follow-up question about. */
 export type QuestionField = "budget_usd" | "runs_per_day";
 
-/** One chat turn from the backend: a follow-up question, or the finished plan. */
+/** One chat turn from the backend: a greeting (no task yet), a follow-up question, or the finished plan. */
 export type ChatReply =
-  | { question: { field: QuestionField; text: string }; plan?: undefined }
-  | { plan: Plan; question?: undefined };
+  | { greeting: string; question?: undefined; plan?: undefined }
+  | { question: { field: QuestionField; text: string }; greeting?: undefined; plan?: undefined }
+  | { plan: Plan; greeting?: undefined; question?: undefined };
 
 /** Something to show in the conversation, before it has been given an id. */
 export type NewMessage =

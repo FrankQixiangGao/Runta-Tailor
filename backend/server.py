@@ -51,7 +51,7 @@ def read_settings() -> Settings:
         runta_api_key=os.environ.get("RUNTA_API_KEY"),
         anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY"),
         runta_base_url=os.environ.get("RUNTA_BASE_URL", "https://api.runta.com"),
-        runta_dashboard_url=os.environ.get("RUNTA_DASHBOARD_URL", "https://runta.com"),
+        runta_dashboard_url=os.environ.get("RUNTA_DASHBOARD_URL", "https://dashboard.runta.com"),
     )
 
 

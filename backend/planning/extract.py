@@ -26,6 +26,8 @@ Fields:
   "test" if the user is trying it out, experimenting or building a demo.
 - budget_usd: the monthly budget in US dollars as a number, or null if none is stated.
 - runs_per_day: how many times per day it runs, or null if not stated. Do not guess.
+- has_task: false if the task description is only a greeting, small talk, or too unclear to tell
+  what the task is. Otherwise true. When false, the other fields can be any valid value.
 
 The message may also contain the user's answers to follow-up questions. Use them.
 If an answer says there is no budget or no fixed schedule, keep that field null.
@@ -40,8 +42,9 @@ OUTPUT_SCHEMA = {
         "usage": {"type": "string", "enum": ["always_on", "test"]},
         "budget_usd": {"anyOf": [{"type": "number"}, {"type": "null"}]},
         "runs_per_day": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+        "has_task": {"type": "boolean"},
     },
-    "required": ["task_size", "usage", "budget_usd", "runs_per_day"],
+    "required": ["task_size", "usage", "budget_usd", "runs_per_day", "has_task"],
     "additionalProperties": False,
 }
 
@@ -52,6 +55,18 @@ class ExtractionError(Exception):
     def __init__(self, message: str = "Could not read the task description. Please rephrase it."):
         super().__init__(message)
 
+
+class NoTaskError(Exception):
+    """The message has no task in it yet ("Hi", small talk). The chat greets instead of planning."""
+
+
+# What the chat says when there is no task yet. Fixed text, like the questions below.
+GREETING = (
+    "Hi! I'm Tailor. I set up a Runta agent sized to your task and your budget. "
+    "What should your agent do? For example: \"Summarize my inbox every morning\", "
+    "\"Run a small scraping script 3 times a day\", or "
+    "\"Clone our repo and run the tests every night\"."
+)
 
 OUT_OF_RANGE_MESSAGE = (
     f"That number is out of range. The monthly budget can be up to ${MAX_BUDGET_USD:,} "
@@ -103,7 +118,8 @@ def make_claude_client(api_key: str) -> anthropic.Anthropic:
 
 
 class ClaudeExtractor:
-    """Calling an instance returns the checked TaskFields.
+    """Calling an instance returns the checked TaskFields, or raises NoTaskError
+    when the message is just a greeting or small talk.
 
     `answers` maps a field name to what the user replied to its follow-up question.
     """
@@ -145,4 +161,7 @@ def fields_from_model_json(json_text: str) -> TaskFields:
         raise ExtractionError() from error  # do not echo model output back to the user
     if not isinstance(raw, dict):
         raise ExtractionError()
+    # has_task is not one of the four fields, so take it out before checking them.
+    if raw.pop("has_task", True) is False:
+        raise NoTaskError()
     return checked_fields(raw)

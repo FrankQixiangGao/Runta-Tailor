@@ -107,6 +107,9 @@ def policies_for(usage: str, run_minutes: int) -> tuple[dict, dict]:
 class CostEstimate(BaseModel):
     cost_per_day_usd: float
     cost_per_month_usd: float
+    # The same size left running 24 hours a day with no auto-suspend: what a fresh
+    # agent does by default (seen on 2026-12-05). Shown next to the plan's cost.
+    always_on_cost_per_month_usd: float
     budget_usd: float | None  # None when the user gave no budget
     over_budget: bool
     days_budget_lasts: float | None  # None when there is no budget
@@ -156,6 +159,15 @@ def build_plan(fields: TaskFields) -> Plan:
     ).total_usd
     cost_per_month = cost_per_day * pricing.DAYS_PER_MONTH
 
+    # For comparison: the same size, never suspended and never shut down.
+    always_on_cost_per_month = pricing.DAYS_PER_MONTH * pricing.estimate_cost_per_day(
+        vcpus=AGENT_VCPUS,
+        memory_mib=size["memory_mib"],
+        disk_gib=size["disk_gib"],
+        running_hours=pricing.HOURS_PER_DAY,
+        suspended_hours=0,
+    ).total_usd
+
     budget = fields.budget_usd
     return Plan(
         fields=fields,
@@ -168,6 +180,7 @@ def build_plan(fields: TaskFields) -> Plan:
         estimate=CostEstimate(
             cost_per_day_usd=cost_per_day,
             cost_per_month_usd=cost_per_month,
+            always_on_cost_per_month_usd=always_on_cost_per_month,
             budget_usd=budget,
             over_budget=budget is not None and cost_per_month > budget,
             days_budget_lasts=None if budget is None else pricing.days_budget_lasts(budget, cost_per_day),

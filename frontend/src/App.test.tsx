@@ -2,7 +2,7 @@
 // Send, look at the page. The backend is replaced by fakes (./api is mocked), so
 // each test decides what the "backend" answers and checks what the page sent.
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "./api";
@@ -10,6 +10,10 @@ import { App } from "./App";
 import type { LaunchResult, Plan } from "./types";
 
 vi.mock("./api");
+
+// Assistant text is typed out; the part not typed yet is in the page but invisible
+// (class "untyped"). Tests must not count it as shown, so text searches skip it.
+configure({ defaultIgnore: "script, style, .untyped" });
 
 const plan: Plan = {
   fields: { task_size: "S", usage: "test", budget_usd: 30, runs_per_day: 1, runs_per_day_is_default: true },
@@ -19,7 +23,7 @@ const plan: Plan = {
   idle_policy: { mode: "suspend_and_wakeup", suspend_after_secs: 240 },
   auto_shutdown_policy: { mode: "enabled", after_seconds: 1920 },
   run_minutes: 2,
-  estimate: { cost_per_day_usd: 0.1, cost_per_month_usd: 3, budget_usd: 30, over_budget: false, days_budget_lasts: 300 },
+  estimate: { cost_per_day_usd: 0.1, cost_per_month_usd: 3, always_on_cost_per_month_usd: 98.41, budget_usd: 30, over_budget: false, days_budget_lasts: 300 },
 };
 
 const result: LaunchResult = {
@@ -67,6 +71,49 @@ it("treats the message after a follow-up question as the answer, not a new task"
   expect(api.sendChat).toHaveBeenNthCalledWith(2, "Summarize my inbox", { budget_usd: "about 30" });
 });
 
+it("shows a greeting for small talk and reads the next message as the task", async () => {
+  vi.mocked(api.sendChat).mockResolvedValueOnce({ greeting: "Hi! What should your agent do?" }).mockResolvedValueOnce({ plan });
+  render(<App />);
+
+  await say("Hi");
+  await screen.findByText("Hi! What should your agent do?");
+  await say("Summarize my inbox. Budget $30.");
+  await screen.findByText("Your plan");
+
+  expect(api.sendChat).toHaveBeenLastCalledWith("Summarize my inbox. Budget $30.", {});
+});
+
+it("does not repeat the greeting when the next message still has no task", async () => {
+  vi.mocked(api.sendChat).mockResolvedValue({ greeting: "Hi! What should your agent do?" });
+  render(<App />);
+
+  await say("Hi");
+  await screen.findByText("Hi! What should your agent do?");
+  await say("I want to run my personal project");
+  await screen.findByText(/Tell me a bit more/);
+
+  expect(screen.getAllByText("Hi! What should your agent do?")).toHaveLength(1);
+});
+
+it("keeps the plan launchable when the next message is only small talk", async () => {
+  vi.mocked(api.sendChat).mockResolvedValueOnce({ plan }).mockResolvedValueOnce({ greeting: "Hi!" });
+  render(<App />);
+
+  await say("Summarize my inbox. Budget $30.");
+  await screen.findByText("Your plan");
+  await say("thanks");
+  await screen.findByText("Hi!");
+
+  expect(screen.getByRole("button", LAUNCH_BUTTON)).toHaveProperty("disabled", false);
+});
+
+it("has an exit link back to the Runta dashboard", async () => {
+  render(<App />);
+
+  const exit = await screen.findByRole("link", { name: "Exit to dashboard" });
+  expect(exit).toHaveProperty("href", "https://dashboard.example.test/");
+});
+
 it("keeps the question open when sending the answer fails", async () => {
   vi.mocked(api.sendChat)
     .mockResolvedValueOnce(BUDGET_QUESTION)
@@ -103,8 +150,11 @@ it("lets a plan be launched only once", async () => {
 
   await say("Summarize my inbox. Budget $30.");
   const launchButton = await screen.findByRole("button", LAUNCH_BUTTON);
+  expect(document.querySelector(".confetti")).toBeNull();
   await userEvent.click(launchButton);
   await screen.findByText("This run used 15.0% fewer tokens");
+  // The celebration: confetti appears with the result, not before.
+  expect(document.querySelector(".confetti")).not.toBeNull();
 
   expect(launchButton).toHaveProperty("disabled", true);
   await userEvent.click(launchButton); // a second click does nothing
@@ -119,6 +169,7 @@ it("keeps the Launch button off after a failed launch, and only the newest plan 
   await say("Summarize my inbox. Budget $30.");
   await userEvent.click(await screen.findByRole("button", LAUNCH_BUTTON));
   await screen.findByText("Setup did not finish. To try again, describe the task again.");
+  expect(document.querySelector(".confetti")).toBeNull(); // nothing to celebrate
   expect(screen.getByRole("button", LAUNCH_BUTTON)).toHaveProperty("disabled", true);
 
   // Describing the task again gives a second plan; only that one is launchable.

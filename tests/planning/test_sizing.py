@@ -2,6 +2,8 @@
 
 import pytest
 
+from backend.planning import pricing
+
 from backend.planning.sizing import TaskFields, build_plan, parse_task_fields
 
 
@@ -68,6 +70,14 @@ def test_cost_grows_with_size_runs_and_always_on():
 def test_monthly_cost_is_30_days_of_the_daily_cost():
     estimate = build_plan(fields()).estimate
     assert estimate.cost_per_month_usd == pytest.approx(estimate.cost_per_day_usd * 30)
+
+
+def test_the_always_on_comparison_is_the_same_size_running_all_day():
+    # M: 2 vCPU, 2 GiB memory and 32 GiB disk, billed 24 hours a day for 30 days.
+    estimate = build_plan(fields(task_size="M")).estimate
+    per_hour = 2 * pricing.VCPU_HOUR_USD + 2 * pricing.MEMORY_GIB_HOUR_USD + 32 * pricing.DISK_GIB_HOUR_USD
+    assert estimate.always_on_cost_per_month_usd == pytest.approx(per_hour * 24 * 30)
+    assert estimate.always_on_cost_per_month_usd > estimate.cost_per_month_usd
 
 
 def test_over_budget_only_when_the_monthly_estimate_exceeds_the_budget():

@@ -29,7 +29,7 @@ from pydantic import BaseModel
 
 from backend.api import security
 from backend.planning import pricing
-from backend.planning.extract import FOLLOW_UP_QUESTIONS, ExtractionError, ModelUnavailableError
+from backend.planning.extract import FOLLOW_UP_QUESTIONS, GREETING, ExtractionError, ModelUnavailableError, NoTaskError
 from backend.planning.sizing import TaskFields, build_plan, parse_task_fields
 from backend.runta import flow
 from backend.runta.client import RuntaApiError
@@ -145,7 +145,7 @@ def create_app(config: AppConfig) -> FastAPI:
 
     @app.post("/api/chat")
     def chat(body: ChatRequest) -> dict:
-        """One chat turn: either a follow-up question, or the finished plan.
+        """One chat turn: a greeting (no task yet), a follow-up question, or the finished plan.
 
         The server keeps no conversation state. The page sends the description and
         every answer so far each time. Creates nothing in Runta.
@@ -161,22 +161,31 @@ def create_app(config: AppConfig) -> FastAPI:
 
         try:
             fields = config.extract(description, body.answers)
+        except NoTaskError:
+            if body.answers:
+                # We already have a task and asked a question: do not throw the task
+                # away. The error keeps the question open on the page.
+                raise ApiError(422, str(ExtractionError()))
+            # "Hi" or small talk: say hello and ask for the task before anything else.
+            return {"greeting": GREETING}
         except ExtractionError as error:
             raise ApiError(422, str(error))
         except ModelUnavailableError as error:
             log.error("Extraction failed: %s", error)
             raise ApiError(502, "Could not read your message right now. Please try again.")
 
-        # Ask about one missing field at a time. Each question is asked only once:
+        # Ask about one missing field at a time, frequency first and budget last, so the
+        # chat does not open with a money question. Each question is asked only once:
         # if the answer still gives no value, the plan uses a labelled default
         # (no budget, or one run a day) instead of asking forever.
         still_missing = {
-            "budget_usd": fields.budget_usd is None,
             "runs_per_day": fields.runs_per_day_is_default,
+            "budget_usd": fields.budget_usd is None,
         }
         for field, is_missing in still_missing.items():
             if is_missing and field not in body.answers:
-                return {"question": {"field": field, "text": FOLLOW_UP_QUESTIONS[field]}}
+                text = f"{_acknowledge(fields, body.answers)} {FOLLOW_UP_QUESTIONS[field]}"
+                return {"question": {"field": field, "text": text}}
 
         return {"plan": build_plan(fields)}
 
@@ -235,6 +244,26 @@ def create_app(config: AppConfig) -> FastAPI:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+SIZE_WORDS = {"S": "light", "M": "medium-sized", "L": "heavy"}
+
+
+def _acknowledge(fields: TaskFields, answers: dict[str, str]) -> str:
+    """A short line that repeats back what we understood, put before the next question.
+
+    Built from the checked fields only, never from the user's raw text.
+    """
+    if "runs_per_day" in answers:
+        # The user just answered the frequency question.
+        if fields.runs_per_day_is_default:
+            return "OK, I will assume once a day."
+        if fields.runs_per_day == 1:
+            return "OK, once a day."
+        if fields.runs_per_day == int(fields.runs_per_day):
+            return f"OK, {fields.runs_per_day:g} times a day."
+        return "OK."  # e.g. once a week = 0.14 a day: do not print an odd number
+    return f"Got it, that sounds like a {SIZE_WORDS[fields.task_size]} task."
 
 
 def _error_response(status: int, message: str) -> JSONResponse:

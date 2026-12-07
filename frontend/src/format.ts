@@ -18,6 +18,44 @@ export function describeShutdown(policy: ShutdownPolicy): string {
   return `${Math.round(policy.after_seconds / 60)} minutes after it starts, busy or not`;
 }
 
+const SIZE_NAMES = { S: "Small", M: "Medium", L: "Large" };
+
+/** "Medium (~10 min per run, assumed)" instead of a bare "M". */
+export function sizeLabel(plan: Plan): string {
+  return `${SIZE_NAMES[plan.fields.task_size]} (~${plan.run_minutes} min per run, assumed)`;
+}
+
+/** What the plan does with the runtime between runs, in plain words. */
+export function lifetimeLabel(fields: TaskFields): string {
+  return fields.usage === "always_on"
+    ? "Long-running: never shuts down, suspends when idle (wake-up not verified)"
+    : "Trial: suspends when idle, shuts down after a fixed time";
+}
+
+/**
+ * "Always-on runtime ≈ $98.41 / month → Tailored ≈ $6.53 / month", or null when
+ * the plan is not cheaper (a task that runs all day cannot be suspended).
+ */
+export function comparisonText(estimate: CostEstimate): string | null {
+  // A backend started before this field existed does not send it. Without this
+  // check the page would crash (blank screen) as soon as a plan arrived.
+  if (typeof estimate.always_on_cost_per_month_usd !== "number") return null;
+  const alwaysOn = dollars(estimate.always_on_cost_per_month_usd);
+  const tailored = dollars(estimate.cost_per_month_usd);
+  // Also null when they differ by less than a cent: "$98.41 → $98.41" says nothing.
+  if (estimate.cost_per_month_usd >= estimate.always_on_cost_per_month_usd || alwaysOn === tailored) return null;
+  return `Always-on runtime ≈ ${alwaysOn} / month → Tailored ≈ ${tailored} / month`;
+}
+
+/** "about 16% of your $40.00 budget", or null with no budget or when over it (the warning says that). */
+export function budgetShareText(estimate: CostEstimate): string | null {
+  if (estimate.budget_usd === null || estimate.budget_usd <= 0 || estimate.over_budget) return null;
+  const percent = Math.round((estimate.cost_per_month_usd / estimate.budget_usd) * 100);
+  // Never print "0%": a tiny share is shown as "less than 1%".
+  const share = percent < 1 ? "less than 1%" : `about ${percent}%`;
+  return `${share} of your ${dollars(estimate.budget_usd)} budget`;
+}
+
 /** Be clear when the frequency was our assumption, not something the user said. */
 export function runsLabel(fields: TaskFields): string {
   return fields.runs_per_day_is_default ? `${fields.runs_per_day} (assumed, not stated)` : String(fields.runs_per_day);

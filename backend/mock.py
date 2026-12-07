@@ -7,7 +7,7 @@ realistic values, but they are CANNED, not measured for the current run.
 
 import re
 
-from backend.planning.extract import checked_fields
+from backend.planning.extract import NoTaskError, checked_fields
 from backend.planning.sizing import TaskFields
 from backend.runta.flow import Timing
 
@@ -16,14 +16,22 @@ MOCK_TIMING = Timing(poll_interval_seconds=0.2, timeout_seconds=10, savings_atte
 
 MOCK_AGENT_ID = "00000000-0000-7000-8000-00000000m0ck"
 
+# A message that is ONLY one of these (plus punctuation) has no task in it.
+SMALL_TALK = re.compile(
+    r"(hi|hello|hey|yo|hi there|hello there|good (morning|afternoon|evening)|how are you|"
+    r"thanks|thank you|help|who are you|what can you do|你好|嗨|在吗)[\s!?.,。！？]*"
+)
+
 
 def mock_extract(description: str, answers: dict[str, str]) -> TaskFields:
     """Keyword rules instead of a model.
 
     Deliberately crude: it only has to make the demo and the tests work for
-    obvious inputs.
+    obvious inputs. Raises NoTaskError for a plain greeting such as "Hi".
     """
     text = description.lower()
+    if SMALL_TALK.fullmatch(text):
+        raise NoTaskError()
 
     task_size = "S"
     # \b marks a word edge, so "repo" does not match inside "report".

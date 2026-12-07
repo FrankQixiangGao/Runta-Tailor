@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from backend.api.routes import PUBLIC_DIR, AppConfig, create_app
 from backend.mock import MockRunta, mock_extract
+from backend.planning.extract import NoTaskError
 from backend.runta import flow
 from backend.runta.client import RuntaApiError
 
@@ -60,16 +61,37 @@ def test_status_then_chat_then_launch(client):
 def test_chat_asks_for_missing_fields_one_at_a_time(client):
     description = "Summarize my inbox"
 
+    # Frequency first, budget last, and each question repeats back what was understood.
     first = client.post("/api/chat", json={"description": description}).json()
-    assert first["question"]["field"] == "budget_usd"
+    assert first["question"]["field"] == "runs_per_day"
+    assert first["question"]["text"].startswith("Got it, that sounds like a light task.")
 
-    second = client.post("/api/chat", json={"description": description, "answers": {"budget_usd": "about 30"}}).json()
-    assert second["question"]["field"] == "runs_per_day"
+    second = client.post("/api/chat", json={"description": description, "answers": {"runs_per_day": "twice, so 2"}}).json()
+    assert second["question"]["field"] == "budget_usd"
+    assert second["question"]["text"].startswith("OK, 2 times a day.")
 
-    answers = {"budget_usd": "about 30", "runs_per_day": "twice, so 2"}
+    answers = {"runs_per_day": "twice, so 2", "budget_usd": "about 30"}
     plan = client.post("/api/chat", json={"description": description, "answers": answers}).json()["plan"]
     assert plan["fields"]["budget_usd"] == 30
     assert plan["fields"]["runs_per_day"] == 2
+
+
+@pytest.mark.parametrize("message", ["Hi", "hello!", "What can you do?", "你好"])
+def test_a_greeting_gets_a_greeting_back_not_a_budget_question(client, message):
+    reply = client.post("/api/chat", json={"description": message}).json()
+    assert set(reply) == {"greeting"}
+    assert "What should your agent do?" in reply["greeting"]
+
+
+def test_no_task_while_a_question_is_open_is_an_error_not_a_greeting():
+    # Live mode only: the model may call an odd answer "no task". The task must not be dropped.
+    def says_no_task(description, answers):
+        raise NoTaskError()
+
+    response = make_client(extract=says_no_task).post(
+        "/api/chat", json={"description": "Summarize my inbox", "answers": {"runs_per_day": "hmm?"}}
+    )
+    assert response.status_code == 422
 
 
 def test_chat_never_asks_the_same_question_twice(client):

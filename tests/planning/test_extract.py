@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.planning.extract import ClaudeExtractor, ExtractionError, fields_from_model_json
+from backend.planning.extract import ClaudeExtractor, ExtractionError, NoTaskError, fields_from_model_json
 
 
 class FakeClaude:
@@ -52,6 +52,14 @@ def test_a_refusal_or_cut_off_answer_is_an_extraction_error():
 def test_bad_model_output_is_an_extraction_error(bad):
     with pytest.raises(ExtractionError):
         fields_from_model_json(bad)
+
+
+def test_a_message_with_no_task_is_reported_as_no_task():
+    with pytest.raises(NoTaskError):
+        fields_from_model_json('{"task_size":"S","usage":"test","budget_usd":null,"runs_per_day":null,"has_task":false}')
+    # has_task true is simply dropped: the four fields are checked as before.
+    fields = fields_from_model_json('{"task_size":"S","usage":"test","budget_usd":20,"runs_per_day":2,"has_task":true}')
+    assert (fields.budget_usd, fields.runs_per_day) == (20, 2)
 
 
 def test_out_of_range_numbers_from_the_model_get_their_own_message():

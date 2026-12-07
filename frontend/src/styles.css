@@ -58,6 +58,19 @@ body {
   padding: 4px 10px;
   border-radius: 999px;
 }
+/* "Exit to dashboard", pushed to the right end of the top bar. */
+.exit {
+  margin-left: auto;
+  white-space: nowrap; /* stays on one line on a narrow window */
+  flex-shrink: 0;
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--soft);
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+.exit:hover { border-color: var(--accent); color: var(--text); }
 .banner {
   max-width: var(--column);
   box-sizing: border-box;
@@ -85,9 +98,13 @@ h1 {
 }
 .lead { color: var(--soft); font-size: 1.1rem; margin: 0; }
 
-/* Assistant turns are plain text; user turns sit in a quiet bubble on the right. */
+/* Assistant turns: the tailor's face, then the text. User turns sit in a quiet
+   bubble on the right, so the two read as two people talking. */
 .turn { margin: 20px 0; }
-.turn.assistant { color: var(--soft); }
+.turn.assistant { color: var(--soft); display: flex; gap: 12px; align-items: flex-start; }
+.turn.assistant p { margin: 10px 0 0; }
+.avatar { width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; }
+.untyped { visibility: hidden; }
 .turn.user {
   width: fit-content;
   max-width: 80%;
@@ -118,6 +135,14 @@ h1 {
   padding: 22px 26px;
   margin: 20px 0;
 }
+/* Cards pop in (a small rise and overshoot) instead of just appearing. */
+.card { animation: card-pop 0.4s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+@keyframes card-pop {
+  from { opacity: 0; transform: translateY(16px) scale(0.95); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card { animation: none; }
+}
 .card.glow {
   border-color: rgba(240, 154, 62, 0.55);
   box-shadow: 0 0 60px var(--accent-glow);
@@ -145,6 +170,10 @@ dd { margin: 0; }
 }
 .savings.neutral { color: var(--text); font-size: 1.25rem; }
 .muted { color: var(--muted); font-size: 0.9rem; }
+/* The always-on vs tailored line on the plan card. Neutral colour: both are estimates. */
+.compare { font-size: 1.25rem; font-weight: 700; margin: 0 0 4px; }
+details.muted { margin: 8px 0; }
+summary { cursor: pointer; }
 .warning { color: var(--red); font-weight: 700; }
 
 /* ---------- Buttons and inputs ---------- */
@@ -233,4 +262,37 @@ textarea::placeholder { color: #6b6b6b; }
   dd { margin-bottom: 8px; }
   .savings { font-size: 1.6rem; }
   .pill { display: none; }
+}
+
+/* ----- Confetti (components/Confetti.tsx): shown once when the first run succeeds ----- */
+
+.confetti {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none; /* decoration only: clicks go through to the page */
+  z-index: 100;
+}
+
+.confetti span {
+  position: absolute;
+  top: -20px;
+  width: 8px;
+  height: 14px;
+  animation-name: confetti-fall;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes confetti-fall {
+  to {
+    transform: translateY(110vh) rotate(720deg);
+  }
+}
+
+/* People who asked their system for less motion get no confetti at all. */
+@media (prefers-reduced-motion: reduce) {
+  .confetti {
+    display: none;
+  }
 }

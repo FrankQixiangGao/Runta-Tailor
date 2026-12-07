@@ -4,9 +4,10 @@
 // Safety note: React puts all text on the page as plain text, never as HTML, so
 // nothing the user types or the server returns can run as markup or script.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "./api";
 import { Composer } from "./components/Composer";
+import { Confetti } from "./components/Confetti";
 import { MessageList } from "./components/MessageList";
 import { ProviderMissing } from "./components/ProviderMissing";
 import { buildReport } from "./format";
@@ -24,6 +25,13 @@ interface Conversation {
 
 const EMPTY_CONVERSATION: Conversation = { description: "", answers: {}, pendingField: null };
 
+/**
+ * Said instead of the full greeting when the user was already greeted and their
+ * message still has no clear task in it. Repeating the introduction would feel robotic.
+ */
+const ASK_FOR_THE_TASK =
+  "Happy to help. Tell me a bit more: what should the agent actually do, and roughly how often? One sentence is enough.";
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
 }
@@ -40,7 +48,12 @@ export function App() {
   // Only the newest plan can be launched, and only once: every launch can create a
   // billable agent. (The backend also refuses a second launch while one is running.)
   const [launchablePlanId, setLaunchablePlanId] = useState<number | null>(null);
+  // True for a few seconds after a successful first run: the celebration.
+  const [showConfetti, setShowConfetti] = useState(false);
+  const hideConfetti = useCallback(() => setShowConfetti(false), []);
   const nextId = useRef(1);
+  // True once the greeting has been shown, so it is not repeated.
+  const hasGreeted = useRef(false);
 
   function addMessage(message: NewMessage): number {
     const id = nextId.current++;
@@ -80,7 +93,14 @@ export function App() {
     setBusyText("Reading your message…");
     try {
       const reply = await api.sendChat(next.description, next.answers);
-      if (reply.question) {
+      if (reply.greeting !== undefined) {
+        // "Hi" or small talk: no task yet, so the next message is read as a new task.
+        setConversation(EMPTY_CONVERSATION);
+        addMessage({ kind: "assistant", text: hasGreeted.current ? ASK_FOR_THE_TASK : reply.greeting });
+        hasGreeted.current = true;
+        // Small talk does not replace an earlier plan, so that plan stays launchable.
+        setLaunchablePlanId(launchablePlanId);
+      } else if (reply.question) {
         // The backend asks about one missing field at a time, each at most once.
         setConversation({ ...next, pendingField: reply.question.field });
         addMessage({ kind: "assistant", text: reply.question.text });
@@ -113,6 +133,7 @@ export function App() {
       const launched = await api.launch(plan.fields);
       addMessage({ kind: "assistant", text: "Your agent is set up and the first run is done." });
       addMessage({ kind: "result", plan: launched.plan, result: launched.result });
+      setShowConfetti(true);
     } catch (error) {
       addMessage({ kind: "error", text: `${errorText(error)} To try again, describe the task again.` });
     } finally {
@@ -131,11 +152,18 @@ export function App() {
 
   return (
     <>
+      {showConfetti && <Confetti onDone={hideConfetti} />}
       <header className="topbar">
         <span className="brand">Runta Tailor</span>
         <span className="pill">
           <span className="pill-tag">Prototype</span> A step inside Runta onboarding
         </span>
+        {/* Leaves this onboarding step. The address comes from the backend's settings. */}
+        {status && (
+          <a className="exit" href={status.dashboard_url}>
+            Exit to dashboard
+          </a>
+        )}
       </header>
 
       {/* Shown only in mock mode, so nobody mistakes canned numbers for real ones. */}
