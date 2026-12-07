@@ -2,7 +2,7 @@
 // Send, look at the page. The backend is replaced by fakes (./api is mocked), so
 // each test decides what the "backend" answers and checks what the page sent.
 
-import { cleanup, configure, render, screen } from "@testing-library/react";
+import { cleanup, configure, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "./api";
@@ -16,7 +16,7 @@ vi.mock("./api");
 configure({ defaultIgnore: "script, style, .untyped" });
 
 const plan: Plan = {
-  fields: { task_size: "S", usage: "test", budget_usd: 30, runs_per_day: 1, runs_per_day_is_default: true },
+  fields: { task_size: "S", usage: "test", budget_usd: 30, runs_per_day: 1, runs_per_day_is_default: true, task_kind: "other", needs_state: false, needs_state_is_assumed: false, needs_credentials: false, target_domains: [] },
   vcpus: 2,
   memory_mib: 1024,
   disk_gib: 32,
@@ -34,7 +34,23 @@ const result: LaunchResult = {
   savings_read_failed: false,
 };
 
-const BUDGET_QUESTION = { question: { field: "budget_usd" as const, text: "What is your monthly budget?" } };
+// Tailor's suggestion for an always-on version of `plan`: shut down after each run.
+const alwaysOnPlan: Plan = {
+  ...plan,
+  fields: { ...plan.fields, usage: "always_on" },
+  estimate: { ...plan.estimate, cost_per_month_usd: 15.01 },
+};
+const suggestedPlan: Plan = { ...plan, fields: { ...plan.fields, usage: "shut_down_after_run" } };
+const SUGGESTION = {
+  changes: [{ title: "Shut down after each run", why: "Your task runs about 2 min a day (estimate).", applied: true }],
+  plan: suggestedPlan,
+};
+
+const INTRO = "Hi! I'm Tailor. What should your agent do?";
+// Backend replies. `state` is opaque to the page: it only sends it back.
+const BUDGET_QUESTION = { question: { slot: "budget_usd", text: "What is your monthly budget?" }, state: { asked: 1 } };
+const TASK_QUESTION = { question: { slot: "task", text: "What should the agent actually do?" }, state: { asked: 1 } };
+const PLAN_REPLY = { text: "Here is a setup that fits.", plan, suggestion: null, state: {} };
 const LAUNCH_BUTTON = { name: "Create agent and do a first run" };
 
 beforeEach(() => {
@@ -45,6 +61,7 @@ beforeEach(() => {
     provider_ready: true,
     dashboard_url: "https://dashboard.example.test",
     prices_as_of: "2026-12-05",
+    greeting: INTRO,
   });
 });
 
@@ -58,8 +75,8 @@ async function say(text: string) {
   await userEvent.type(await screen.findByLabelText("Message"), `${text}{Enter}`);
 }
 
-it("treats the message after a follow-up question as the answer, not a new task", async () => {
-  vi.mocked(api.sendChat).mockResolvedValueOnce(BUDGET_QUESTION).mockResolvedValueOnce({ plan });
+it("sends back the state from the last reply with each message", async () => {
+  vi.mocked(api.sendChat).mockResolvedValueOnce(BUDGET_QUESTION).mockResolvedValueOnce(PLAN_REPLY);
   render(<App />);
 
   await say("Summarize my inbox");
@@ -68,41 +85,41 @@ it("treats the message after a follow-up question as the answer, not a new task"
   await screen.findByText("Your plan");
 
   expect(api.sendChat).toHaveBeenNthCalledWith(1, "Summarize my inbox", {});
-  expect(api.sendChat).toHaveBeenNthCalledWith(2, "Summarize my inbox", { budget_usd: "about 30" });
+  expect(api.sendChat).toHaveBeenNthCalledWith(2, "about 30", { asked: 1 });
 });
 
-it("shows a greeting for small talk and reads the next message as the task", async () => {
-  vi.mocked(api.sendChat).mockResolvedValueOnce({ greeting: "Hi! What should your agent do?" }).mockResolvedValueOnce({ plan });
+it("introduces itself before the user types, and an example task starts the flow in one click", async () => {
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
   render(<App />);
 
-  await say("Hi");
-  await screen.findByText("Hi! What should your agent do?");
-  await say("Summarize my inbox. Budget $30.");
+  await screen.findByText(INTRO);
+  await userEvent.click(screen.getByRole("button", { name: "Small scraping script" }));
+
   await screen.findByText("Your plan");
-
-  expect(api.sendChat).toHaveBeenLastCalledWith("Summarize my inbox. Budget $30.", {});
+  expect(api.sendChat).toHaveBeenCalledWith("Run a small scraping script 3 times a day, budget $40", {});
+  // The examples are gone once the user has said something.
+  expect(screen.queryByRole("button", { name: "Small scraping script" })).toBeNull();
 });
 
-it("does not repeat the greeting when the next message still has no task", async () => {
-  vi.mocked(api.sendChat).mockResolvedValue({ greeting: "Hi! What should your agent do?" });
+it("does not repeat the introduction, and shows the examples again when asked for the task", async () => {
+  vi.mocked(api.sendChat).mockResolvedValueOnce(TASK_QUESTION);
   render(<App />);
 
+  await screen.findByText(INTRO);
   await say("Hi");
-  await screen.findByText("Hi! What should your agent do?");
-  await say("I want to run my personal project");
-  await screen.findByText(/Tell me a bit more/);
-
-  expect(screen.getAllByText("Hi! What should your agent do?")).toHaveLength(1);
+  await screen.findByText("What should the agent actually do?");
+  expect(screen.getAllByText(INTRO)).toHaveLength(1);
+  screen.getByRole("button", { name: "Small scraping script" }); // one click away
 });
 
-it("keeps the plan launchable when the next message is only small talk", async () => {
-  vi.mocked(api.sendChat).mockResolvedValueOnce({ plan }).mockResolvedValueOnce({ greeting: "Hi!" });
+it("keeps an earlier plan launchable until a new plan replaces it", async () => {
+  vi.mocked(api.sendChat).mockResolvedValueOnce(PLAN_REPLY).mockResolvedValueOnce(TASK_QUESTION);
   render(<App />);
 
   await say("Summarize my inbox. Budget $30.");
   await screen.findByText("Your plan");
   await say("thanks");
-  await screen.findByText("Hi!");
+  await screen.findByText("What should the agent actually do?");
 
   expect(screen.getByRole("button", LAUNCH_BUTTON)).toHaveProperty("disabled", false);
 });
@@ -114,37 +131,38 @@ it("has an exit link back to the Runta dashboard", async () => {
   expect(exit).toHaveProperty("href", "https://dashboard.example.test/");
 });
 
-it("keeps the question open when sending the answer fails", async () => {
+it("keeps what the chat knew when sending a message fails", async () => {
   vi.mocked(api.sendChat)
     .mockResolvedValueOnce(BUDGET_QUESTION)
     .mockRejectedValueOnce(new Error("That number is out of range."))
-    .mockResolvedValueOnce({ plan });
+    .mockResolvedValueOnce(PLAN_REPLY);
   render(<App />);
 
   await say("Summarize my inbox");
   await screen.findByText("What is your monthly budget?");
   await say("5000000");
-  await screen.findByText("That number is out of range. Please send your answer again.");
+  await screen.findByText("That number is out of range. Please send it again.");
   await say("30");
   await screen.findByText("Your plan");
 
-  // The retry is still an answer to the same question about the same task.
-  expect(api.sendChat).toHaveBeenLastCalledWith("Summarize my inbox", { budget_usd: "30" });
+  // The retry goes with the same state as the failed message.
+  expect(api.sendChat).toHaveBeenLastCalledWith("30", { asked: 1 });
 });
 
 it("starts over with a new task once a plan has been shown", async () => {
-  vi.mocked(api.sendChat).mockResolvedValue({ plan });
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
   render(<App />);
 
   await say("Summarize my inbox. Budget $30.");
   await screen.findByText("Your plan");
   await say("Scrape 50 pages instead");
 
+  // A plan ends the conversation (its reply carries an empty state): this is a new one.
   expect(api.sendChat).toHaveBeenLastCalledWith("Scrape 50 pages instead", {});
 });
 
 it("lets a plan be launched only once", async () => {
-  vi.mocked(api.sendChat).mockResolvedValue({ plan });
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
   vi.mocked(api.launch).mockResolvedValue({ plan, result });
   render(<App />);
 
@@ -162,7 +180,7 @@ it("lets a plan be launched only once", async () => {
 });
 
 it("keeps the Launch button off after a failed launch, and only the newest plan can launch", async () => {
-  vi.mocked(api.sendChat).mockResolvedValue({ plan });
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
   vi.mocked(api.launch).mockRejectedValue(new Error("Setup did not finish."));
   render(<App />);
 
@@ -176,4 +194,110 @@ it("keeps the Launch button off after a failed launch, and only the newest plan 
   await say("Summarize my inbox. Budget $30.");
   const buttons = await screen.findAllByRole("button", LAUNCH_BUTTON);
   expect(buttons.map((button) => (button as HTMLButtonElement).disabled)).toEqual([true, false]);
+});
+
+it("shows Tailor's suggestion next to what the user asked for, and launches the one they pick", async () => {
+  vi.mocked(api.sendChat).mockResolvedValue({ ...PLAN_REPLY, plan: alwaysOnPlan, suggestion: SUGGESTION });
+  vi.mocked(api.getPlan)
+    .mockResolvedValueOnce({ plan: suggestedPlan, suggestion: null })
+    .mockResolvedValueOnce({ plan: alwaysOnPlan, suggestion: SUGGESTION })
+    .mockResolvedValueOnce({ plan: suggestedPlan, suggestion: null });
+  vi.mocked(api.launch).mockResolvedValue({ plan: suggestedPlan, result });
+  render(<App />);
+
+  await say("Summarize my inbox. Budget $30.");
+  await screen.findByText("You asked for: always-on, 1 run a day → ≈ $15.01 / month");
+  screen.getByText("Tailor suggests: shut down after each run → ≈ $3.00 / month");
+
+  await userEvent.click(screen.getByRole("button", { name: "Use Tailor's suggestion" }));
+  await screen.findByText(/Using Tailor's suggestion/);
+  expect(api.getPlan).toHaveBeenLastCalledWith(suggestedPlan.fields);
+
+  // The customer can always go back to their own setup.
+  await userEvent.click(screen.getByRole("button", { name: "Switch back to mine" }));
+  await screen.findByRole("button", { name: "Use Tailor's suggestion" });
+  expect(api.getPlan).toHaveBeenLastCalledWith(alwaysOnPlan.fields);
+
+  // Take it again and launch: what launches is the suggested plan.
+  await userEvent.click(screen.getByRole("button", { name: "Use Tailor's suggestion" }));
+  const launchButton = screen.getByRole("button", LAUNCH_BUTTON);
+  await waitFor(() => expect(launchButton).toHaveProperty("disabled", false));
+  await userEvent.click(launchButton);
+  expect(api.launch).toHaveBeenCalledWith(suggestedPlan.fields);
+});
+
+it("hides the suggestion after Keep mine, and can show it again", async () => {
+  vi.mocked(api.sendChat).mockResolvedValue({ ...PLAN_REPLY, plan: alwaysOnPlan, suggestion: SUGGESTION });
+  render(<App />);
+
+  await say("Summarize my inbox. Budget $30.");
+  await userEvent.click(await screen.findByRole("button", { name: "Keep mine" }));
+  expect(screen.queryByRole("button", { name: "Use Tailor's suggestion" })).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Show Tailor's suggestion" }));
+  screen.getByRole("button", { name: "Use Tailor's suggestion" });
+  expect(api.getPlan).not.toHaveBeenCalled(); // keeping or showing changes nothing in the plan
+});
+
+it("recomputes the plan when the user changes a setting, and launches the new one", async () => {
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
+  const twiceADay = { ...plan, fields: { ...plan.fields, runs_per_day: 2, runs_per_day_is_default: false } };
+  vi.mocked(api.getPlan).mockResolvedValue({ plan: twiceADay, suggestion: null });
+  vi.mocked(api.launch).mockResolvedValue({ plan: twiceADay, result });
+  render(<App />);
+
+  await say("Summarize my inbox. Budget $30.");
+  const runs = await screen.findByLabelText("Runs per day");
+  const scrollsBefore = vi.mocked(Element.prototype.scrollIntoView).mock.calls.length;
+  await userEvent.clear(runs); // an empty box is not a valid value: nothing is sent
+  expect(api.getPlan).not.toHaveBeenCalled();
+  // ...and Launch waits, because it would send a value the box no longer shows.
+  expect(screen.getByRole("button", LAUNCH_BUTTON)).toHaveProperty("disabled", true);
+  await userEvent.type(runs, "2");
+  expect(api.getPlan).toHaveBeenLastCalledWith(twiceADay.fields);
+  await screen.findByText(/At 2 runs a day/); // the top of the card follows the edit
+  // Editing the card does not move the page.
+  expect(vi.mocked(Element.prototype.scrollIntoView).mock.calls.length).toBe(scrollsBefore);
+
+  await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
+  expect(api.launch).toHaveBeenCalledWith(twiceADay.fields);
+});
+
+it("keeps every change when the user changes a second setting before the first is recomputed", async () => {
+  vi.mocked(api.sendChat).mockResolvedValue(PLAN_REPLY);
+  vi.mocked(api.getPlan).mockReturnValue(new Promise(() => {})); // the backend never answers
+  render(<App />);
+
+  await say("Summarize my inbox. Budget $30.");
+  const runs = await screen.findByLabelText("Runs per day");
+  await userEvent.clear(runs);
+  await userEvent.type(runs, "5");
+  await userEvent.selectOptions(screen.getByLabelText("Task size"), "M");
+
+  expect(api.getPlan).toHaveBeenLastCalledWith({ ...plan.fields, runs_per_day: 5, runs_per_day_is_default: false, task_size: "M" });
+  // Nothing launches until the newest plan is back.
+  expect(screen.getByRole("button", LAUNCH_BUTTON)).toHaveProperty("disabled", true);
+});
+
+it("goes back to the user's own setup even after taking two suggestions in a row", async () => {
+  const oneRunPlan: Plan = { ...suggestedPlan, fields: { ...suggestedPlan.fields, runs_per_day: 1 } };
+  const secondSuggestion = {
+    changes: [{ title: "1 run a day", why: "If your sources update once a day, 1 run is enough.", applied: true }],
+    plan: oneRunPlan,
+  };
+  vi.mocked(api.sendChat).mockResolvedValue({ ...PLAN_REPLY, plan: alwaysOnPlan, suggestion: SUGGESTION });
+  vi.mocked(api.getPlan)
+    .mockResolvedValueOnce({ plan: suggestedPlan, suggestion: secondSuggestion })
+    .mockResolvedValueOnce({ plan: oneRunPlan, suggestion: null })
+    .mockResolvedValueOnce({ plan: alwaysOnPlan, suggestion: SUGGESTION });
+  render(<App />);
+
+  await say("Summarize my inbox. Budget $30.");
+  await userEvent.click(await screen.findByRole("button", { name: "Use Tailor's suggestion" }));
+  await screen.findByText(/Tailor suggests: 1 run a day/);
+  await userEvent.click(screen.getByRole("button", { name: "Use Tailor's suggestion" }));
+  await waitFor(() => expect(api.getPlan).toHaveBeenCalledTimes(2));
+
+  await userEvent.click(await screen.findByRole("button", { name: "Switch back to mine" }));
+  expect(api.getPlan).toHaveBeenLastCalledWith(alwaysOnPlan.fields);
 });

@@ -7,8 +7,8 @@ realistic values, but they are CANNED, not measured for the current run.
 
 import re
 
-from backend.planning.extract import NoTaskError, checked_fields
-from backend.planning.sizing import TaskFields
+from backend.planning.conversation import MessageFields, Slot
+from backend.planning.extract import checked_message_fields
 from backend.runta.flow import Timing
 
 # Short waits so the demo still shows its steps without feeling slow.
@@ -22,16 +22,26 @@ SMALL_TALK = re.compile(
     r"thanks|thank you|help|who are you|what can you do|你好|嗨|在吗)[\s!?.,。！？]*"
 )
 
+# Words that say nothing about WHAT the task is: frequency, budget, and filler.
+# A message needs at least two other words to count as naming a task.
+NOT_TASK_WORDS = set(
+    "i i'm im it it's its a an the and or so ok okay yes yeah no not sure maybe don't dont know idea "
+    "about around roughly just only is be will should can run runs time times per x day days daily "
+    "twice once hourly hour every each morning night nightly evening week weekly budget month monthly "
+    "dollars dollar usd limit unlimited skip".split()
+)
 
-def mock_extract(description: str, answers: dict[str, str]) -> TaskFields:
-    """Keyword rules instead of a model.
+
+def mock_extract(message: str, pending: Slot | None) -> MessageFields:
+    """Keyword rules instead of a model, for one chat message.
 
     Deliberately crude: it only has to make the demo and the tests work for
-    obvious inputs. Raises NoTaskError for a plain greeting such as "Hi".
+    obvious inputs. `pending` is the slot the chat just asked about, so a bare
+    number can be read as the answer to it.
     """
-    text = description.lower()
-    if SMALL_TALK.fullmatch(text):
-        raise NoTaskError()
+    text = message.lower()
+    words = [word for word in re.findall(r"[a-z']+", text) if word not in NOT_TASK_WORDS]
+    has_task = not SMALL_TALK.fullmatch(text) and len(words) >= 2
 
     task_size = "S"
     # \b marks a word edge, so "repo" does not match inside "report".
@@ -44,13 +54,19 @@ def mock_extract(description: str, answers: dict[str, str]) -> TaskFields:
     # Not the word "test" itself: "run the tests" describes the task, not a trial.
     usage = "test" if re.search(r"\b(try|trying|demo|experiment|prototype)\b", text) else "always_on"
 
+    task_kind = "other"
+    if re.search(r"\b(summar\w*|digest|news\w*|articles?|read|reads|reading|inbox)\b", text):
+        task_kind = "reading"
+    if re.search(r"\b(scrap\w*|crawl\w*)\b", text):
+        task_kind = "scraping"
+
     # "$50" or "50 dollars"
     budget = re.search(r"\$\s*(\d+(?:\.\d+)?)", text) or re.search(r"(\d+(?:\.\d+)?)\s*(?:dollars|usd)", text)
-    # "3 times a day", "24 runs per day"
-    runs = re.search(r"(\d+)\s*(?:times|runs|x)\s*(?:a|per|/)\s*day", text)
-    twice = re.search(r"\btwice (daily|a day|per day)\b", text)
+    # "3 times a day", "3 time a day", "24 runs per day"
+    runs = re.search(r"(\d+)\s*(?:times?|runs?|x)\s*(?:a|per|/)\s*day", text)
+    twice = re.search(r"\btwice\b", text)
     hourly = re.search(r"\b(hourly|every hour)\b", text)
-    daily = re.search(r"\b(daily|nightly|every (day|night|morning|evening))\b", text)
+    daily = re.search(r"\b(daily|nightly|once a day|every (day|night|morning|evening))\b", text)
 
     budget_usd = float(budget.group(1)) if budget else None
     runs_per_day = None
@@ -63,15 +79,44 @@ def mock_extract(description: str, answers: dict[str, str]) -> TaskFields:
     elif daily:
         runs_per_day = 1
 
-    # A follow-up answer wins: take the first number in it ("30", "about $30", "3 times").
-    # An answer with no number ("no budget", "not sure") leaves the field empty.
-    if "budget_usd" in answers:
-        budget_usd = _first_number(answers["budget_usd"])
-    if "runs_per_day" in answers:
-        runs_per_day = _first_number(answers["runs_per_day"])
+    # A bare number answers the question just asked: "30" after the budget question.
+    # Only when the message gave neither, so "$20" after the frequency question is
+    # read as a budget, not also as 20 runs a day.
+    number = _first_number(text)
+    if budget_usd is None and runs_per_day is None:
+        if pending == "budget_usd":
+            budget_usd = number
+        if pending == "runs_per_day":
+            runs_per_day = number
 
-    return checked_fields(
-        {"task_size": task_size, "usage": usage, "budget_usd": budget_usd, "runs_per_day": runs_per_day}
+    # Must it keep anything between runs? Answered yes or no to our question, or
+    # said outright; the usual one-shot jobs start fresh; otherwise unknown.
+    needs_state = None
+    if pending == "needs_state" and re.match(r"(yes|yeah|yep|sure)\b", text):
+        needs_state = True
+    elif pending == "needs_state" and re.match(r"(no|nope|nothing)\b", text):
+        needs_state = False
+    elif re.search(r"\b(remember|cache|session|keep (its |the )?(files|state|login))\b", text):
+        needs_state = True
+    elif has_task and re.search(r"\b(summar\w*|digest|scrap\w*|crawl\w*|tests?|report)\b", text):
+        needs_state = False
+
+    needs_credentials = True if re.search(r"\b(inbox|e-?mails?|gmail|api keys?|tokens?|passwords?|logins?|repos?)\b", text) else None
+    target_domains = re.findall(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|dev|co)\b", text)
+
+    return checked_message_fields(
+        {
+            "has_task": has_task,
+            "task_size": task_size,
+            "usage": usage,
+            "task_kind": task_kind,
+            "runs_per_day": runs_per_day,
+            "budget_usd": budget_usd,
+            "no_budget": bool(re.search(r"\bno (budget|limit)\b|\bunlimited\b", text)),
+            "needs_state": needs_state,
+            "needs_credentials": needs_credentials,
+            "target_domains": target_domains,
+        }
     )
 
 

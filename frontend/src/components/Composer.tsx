@@ -2,21 +2,21 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
-/** Starter tasks. Clicking one only fills the box; nothing is sent until Send. */
+/**
+ * Starter tasks, the same three Tailor names in its introduction. Clicking one sends
+ * it at once. Only the first has a budget: it teaches the user to say it all in one
+ * message, and the other two show the follow-up question.
+ */
 const EXAMPLES = [
-  { label: "Daily email summary", text: "Summarize my inbox every morning. Budget is $20 a month." },
-  {
-    label: "Small scraping script",
-    text: "Try a small scraping script that checks 50 product pages 3 times a day. Budget is $40 a month.",
-  },
-  // No budget on purpose: it shows the follow-up question.
-  { label: "Clone a big repo and run tests", text: "Clone our big company repo and run the tests every night." },
+  { label: "Small scraping script", text: "Run a small scraping script 3 times a day, budget $40" },
+  { label: "Daily inbox summary", text: "Summarize my inbox every morning" },
+  { label: "Nightly repo tests", text: "Run our repo's tests every night" },
 ];
 
 interface Props {
   /** True while we wait for the backend. */
   disabled: boolean;
-  /** Examples are shown only before the first message. */
+  /** Before the first message, and when Tailor asks what the agent should do. */
   showExamples: boolean;
   onSend: (text: string) => void;
 }
@@ -30,11 +30,6 @@ export function Composer({ disabled, showExamples, onSend }: Props) {
   useEffect(() => {
     if (!disabled) textarea.current?.focus();
   }, [disabled]);
-
-  function fillWithExample(exampleText: string) {
-    setText(exampleText);
-    textarea.current?.focus(); // so Enter sends it
-  }
 
   function send() {
     const trimmed = text.trim();
@@ -61,7 +56,8 @@ export function Composer({ disabled, showExamples, onSend }: Props) {
       {showExamples && (
         <div className="examples">
           {EXAMPLES.map((example) => (
-            <button key={example.label} type="button" className="chip" onClick={() => fillWithExample(example.text)}>
+            <button key={example.label} type="button" className="chip" disabled={disabled}
+              onClick={() => onSend(example.text)}>
               {example.label}
             </button>
           ))}

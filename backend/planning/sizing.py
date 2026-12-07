@@ -1,19 +1,19 @@
-"""Deterministic rules: the four task fields -> a runtime plan and a cost estimate.
+"""Deterministic rules: the task fields -> a runtime plan and a cost estimate.
 
-The language model only fills in the four fields (see extract.py). Every number
+The language model only fills in the fields (see extract.py). Every number
 that ends up in Runta or on screen is decided HERE, in plain code, so the result
 is predictable and testable. All sizes and durations below are the author's
 ESTIMATES, not measurements.
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from backend.planning import pricing
 
 # ---------------------------------------------------------------------------
-# The four fields
+# The task fields
 # ---------------------------------------------------------------------------
 
 # Used when the user does not say how often the task runs. Shown as an assumption.
@@ -22,20 +22,42 @@ DEFAULT_RUNS_PER_DAY = 1
 MAX_RUNS_PER_DAY = 1000
 MAX_BUDGET_USD = 1_000_000
 
+# A website name such as "shop.example.com": lower-case letters, digits, dots and dashes.
+# Domains come from the model and are shown on the page, so they are checked like any input.
+Domain = Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]+(\.[a-z0-9-]+)+$", max_length=100)]
+MAX_DOMAINS = 10
+
 
 class TaskFields(BaseModel):
-    """The four fields, validated. Pydantic rejects anything outside these rules."""
+    """The task fields, validated. Pydantic rejects anything outside these rules."""
 
     # strict: no silent conversions (the text "3" is not accepted as the number 3).
-    model_config = ConfigDict(strict=True, allow_inf_nan=False)
+    # forbid: an unknown key is an error, not silently dropped.
+    model_config = ConfigDict(strict=True, allow_inf_nan=False, extra="forbid")
 
     task_size: Literal["S", "M", "L"]
-    usage: Literal["always_on", "test"]
+    # How the runtime lives between runs:
+    # - always_on: never shuts down, suspends when idle.
+    # - shut_down_after_run: shuts down after each run.
+    # - test: a trial. Same policies as shut_down_after_run, labelled differently.
+    # The chat picks one by fixed rules (conversation.py, pick_usage); the user can change it.
+    usage: Literal["always_on", "shut_down_after_run", "test"]
     # Monthly budget in USD, or None when the user gave none.
     budget_usd: float | None = Field(default=None, ge=0, le=MAX_BUDGET_USD)
     runs_per_day: float = Field(gt=0, le=MAX_RUNS_PER_DAY)
     # True when the user did not say how often it runs and we assumed the default.
     runs_per_day_is_default: bool = False
+    # What kind of work it is. Only used to pick Tailor's suggestions (suggest.py).
+    # reading = reads or summarizes content; scraping = collects data from websites.
+    task_kind: Literal["reading", "scraping", "other"] = "other"
+    # Whether it must keep files, a login session or a cache between runs.
+    needs_state: bool = False
+    # True when nobody said, and the chat assumed it needs nothing kept. Shown on the plan.
+    needs_state_is_assumed: bool = False
+    # Whether it needs a login, an API key or private repo access. Used by suggest.py.
+    needs_credentials: bool = False
+    # The websites it works with, when the user named them. Used by suggest.py.
+    target_domains: list[Domain] = Field(default_factory=list, max_length=MAX_DOMAINS)
 
 
 def parse_task_fields(raw: dict) -> TaskFields:
@@ -82,8 +104,8 @@ TEST_SHUTDOWN_BUFFER_MINUTES = 30
 def policies_for(usage: str, run_minutes: int) -> tuple[dict, dict]:
     """Returns (idle_policy, auto_shutdown_policy) in the shape the Runta API takes.
 
-    - test: suspend quickly, and shut down after one run plus the buffer, so a
-      forgotten test runtime stops costing money.
+    - test and shut_down_after_run: suspend quickly, and shut down after one run
+      plus the buffer, so the runtime does not cost money between runs.
     - always_on: suspend when idle, never shut down.
     UNVERIFIED (a question for Runta): whether a suspended runtime wakes up when
     a new run is posted, and whether a shut-down one restarts by itself.
@@ -128,7 +150,7 @@ class Plan(BaseModel):
 
 
 def build_plan(fields: TaskFields) -> Plan:
-    """Turns the four fields into the full plan. Pure: no network, no clock."""
+    """Turns the task fields into the full plan. Pure: no network, no clock."""
     size = SIZE_RULES[fields.task_size]
     run_minutes = size["run_minutes"]
     idle_policy, auto_shutdown_policy = policies_for(fields.usage, run_minutes)
@@ -143,7 +165,7 @@ def build_plan(fields: TaskFields) -> Plan:
 
     # What happens the rest of the day:
     # - always_on: suspended all the time it is not running.
-    # - test: after each run it stays suspended until the shutdown cutoff, then it is off.
+    # - otherwise: after each run it stays suspended until the shutdown cutoff, then it is off.
     suspended_hours = pricing.HOURS_PER_DAY - running_hours
     if auto_shutdown_policy["mode"] == "enabled":
         cutoff_minutes = auto_shutdown_policy["after_seconds"] / 60

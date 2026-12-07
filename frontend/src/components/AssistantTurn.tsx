@@ -48,7 +48,7 @@ function TailorAvatar() {
   return (
     <svg className="avatar" viewBox="0 0 48 48" aria-hidden="true">
       {/* The square is cut to a disc by `border-radius` on .avatar in styles.css. */}
-      <rect width="48" height="48" fill="#f09a3e" />
+      <rect width="48" height="48" fill="#e89239" />
       {/* shirt, neck, collar */}
       <path d="M5 50 Q6 35 24 34 Q42 35 43 50 Z" fill="#fff" />
       <path d="M20 27 h8 v8 q-4 3 -8 0 Z" fill="#e3ab80" />

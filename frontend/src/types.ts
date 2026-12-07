@@ -7,16 +7,32 @@ export interface Status {
   provider_ready: boolean;
   dashboard_url: string;
   prices_as_of: string;
+  /** Tailor's introduction, shown before the user types. */
+  greeting: string;
 }
 
-/** The four fields the backend extracted from the conversation. */
+export type TaskSize = "S" | "M" | "L";
+/** How the runtime lives between runs. See backend/planning/sizing.py. */
+export type Usage = "always_on" | "shut_down_after_run" | "test";
+
+/** The task fields: extracted from the conversation, then editable on the plan card. */
 export interface TaskFields {
-  task_size: "S" | "M" | "L";
-  usage: "always_on" | "test";
+  task_size: TaskSize;
+  usage: Usage;
   budget_usd: number | null;
   runs_per_day: number;
   /** True when the user never said how often it runs and the backend assumed 1. */
   runs_per_day_is_default: boolean;
+  /** Only used to pick Tailor's suggestions. */
+  task_kind: "reading" | "scraping" | "other";
+  /** Must it keep files, a login session or a cache between runs? */
+  needs_state: boolean;
+  /** True when nobody said, and the chat assumed it keeps nothing. Shown on the card. */
+  needs_state_is_assumed: boolean;
+  /** Needs a login or a key: Tailor suggests Runta secrets. */
+  needs_credentials: boolean;
+  /** Websites the user named: Tailor suggests allowing only these. */
+  target_domains: string[];
 }
 
 export type IdlePolicy = { mode: "disabled" } | { mode: string; suspend_after_secs: number };
@@ -43,6 +59,26 @@ export interface Plan {
   estimate: CostEstimate;
 }
 
+/** One change Tailor suggests, with its reason. See backend/planning/suggest.py. */
+export interface Change {
+  title: string;
+  why: string;
+  /** False for advice this prototype cannot apply (network rules). */
+  applied: boolean;
+}
+
+/** Tailor's suggestion. `plan` is null when none of the changes can be applied. */
+export interface Suggestion {
+  changes: Change[];
+  plan: Plan | null;
+}
+
+/** A plan for the fields the user asked for, and Tailor's suggestion (null when no rule fires). */
+export interface PlanReply {
+  plan: Plan;
+  suggestion: Suggestion | null;
+}
+
 /** Token savings as reported by Runta for the first run. */
 export interface Savings {
   tokens_before: number;
@@ -61,18 +97,35 @@ export interface LaunchResult {
 }
 
 /** The fields the chat may ask a follow-up question about. */
-export type QuestionField = "budget_usd" | "runs_per_day";
+/**
+ * What the chat knows so far (task, runs per day, budget, what it asked).
+ * The backend keeps no conversation: the page sends this back with each message,
+ * as it got it, and never looks inside. See backend/planning/conversation.py.
+ */
+export type ChatState = Record<string, unknown>;
 
-/** One chat turn from the backend: a greeting (no task yet), a follow-up question, or the finished plan. */
+/** One chat turn from the backend: a question about a missing slot, or the finished plan. */
 export type ChatReply =
-  | { greeting: string; question?: undefined; plan?: undefined }
-  | { question: { field: QuestionField; text: string }; greeting?: undefined; plan?: undefined }
-  | { plan: Plan; greeting?: undefined; question?: undefined };
+  | { question: { slot: string; text: string }; state: ChatState; plan?: undefined }
+  | (PlanReply & { text: string; state: ChatState; question?: undefined });
 
 /** Something to show in the conversation, before it has been given an id. */
 export type NewMessage =
   | { kind: "user" | "assistant" | "error"; text: string }
-  | { kind: "plan"; plan: Plan }
+  | {
+      kind: "plan";
+      /** The settings the card shows. Ahead of `plan.fields` while a change is being recomputed. */
+      fields: TaskFields;
+      /** The last plan the backend computed: what the card prices and what Launch sends. */
+      plan: Plan;
+      suggestion: Suggestion | null;
+      /** True after "Keep mine": hides the suggestion until the next change. */
+      keptMine: boolean;
+      /** The user's own fields, kept after they take the suggestion so they can switch back. */
+      fieldsBeforeSuggestion: TaskFields | null;
+      /** True while a change is being recomputed: Launch and the suggestion buttons wait. */
+      updating: boolean;
+    }
   | { kind: "result"; plan: Plan; result: LaunchResult }
   | { kind: "report"; text: string };
 

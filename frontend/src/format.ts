@@ -1,7 +1,7 @@
 // Turning numbers and policies into the words shown on screen and in the report.
 // Pure functions: no React, no network. Tested in format.test.ts.
 
-import type { CostEstimate, IdlePolicy, LaunchResult, Plan, ShutdownPolicy, TaskFields } from "./types";
+import type { Change, CostEstimate, IdlePolicy, LaunchResult, Plan, ShutdownPolicy, TaskFields, Usage } from "./types";
 
 export function dollars(amount: number): string {
   return "$" + amount.toFixed(2);
@@ -18,7 +18,14 @@ export function describeShutdown(policy: ShutdownPolicy): string {
   return `${Math.round(policy.after_seconds / 60)} minutes after it starts, busy or not`;
 }
 
-const SIZE_NAMES = { S: "Small", M: "Medium", L: "Large" };
+export const SIZE_NAMES = { S: "Small", M: "Medium", L: "Large" };
+
+/** The name of each lifetime, as shown in the Lifetime menu. */
+export const USAGE_NAMES: Record<Usage, string> = {
+  always_on: "Always-on",
+  shut_down_after_run: "Shut down after each run",
+  test: "Trial",
+};
 
 /** "Medium (~10 min per run, assumed)" instead of a bare "M". */
 export function sizeLabel(plan: Plan): string {
@@ -27,24 +34,50 @@ export function sizeLabel(plan: Plan): string {
 
 /** What the plan does with the runtime between runs, in plain words. */
 export function lifetimeLabel(fields: TaskFields): string {
-  return fields.usage === "always_on"
-    ? "Long-running: never shuts down, suspends when idle (wake-up not verified)"
-    : "Trial: suspends when idle, shuts down after a fixed time";
+  switch (fields.usage) {
+    case "always_on":
+      return "Never shuts down, suspends when idle (wake-up not verified)";
+    case "shut_down_after_run":
+      return "Suspends when idle, then shuts down; assumed to start again for the next run (not verified)";
+    case "test":
+      return "For trying it out: the same settings as Shut down after each run";
+  }
+}
+
+/** "1 run a day", "3 runs a day", "0.14 runs a day". */
+export function runsPerDayText(runs: number): string {
+  const count = Number.isInteger(runs) ? String(runs) : runs.toFixed(2);
+  return `${count} run${runs === 1 ? "" : "s"} a day`;
+}
+
+/** The "You asked for" side of Tailor's suggestion: "always-on, 3 runs a day". */
+export function askedForText(fields: TaskFields): string {
+  return `${USAGE_NAMES[fields.usage].toLowerCase()}, ${runsPerDayText(fields.runs_per_day)}`;
+}
+
+/** The "Tailor suggests" side: the applied changes, e.g. "shut down after each run, 1 run a day". */
+export function suggestedText(changes: Change[]): string {
+  return changes
+    .filter((change) => change.applied)
+    .map((change) => change.title.charAt(0).toLowerCase() + change.title.slice(1))
+    .join(", ");
 }
 
 /**
- * "Always-on runtime ≈ $98.41 / month → Tailored ≈ $6.53 / month", or null when
- * the plan is not cheaper (a task that runs all day cannot be suspended).
+ * "With no auto-suspend, the same size would cost ≈ $98.41 / month.", or null when
+ * that is not more than the plan (a task that runs all day cannot be suspended).
+ * It does not depend on runs per day: with no auto-suspend the runtime is on all day.
  */
-export function comparisonText(estimate: CostEstimate): string | null {
+export function noSuspendText(estimate: CostEstimate): string | null {
   // A backend started before this field existed does not send it. Without this
   // check the page would crash (blank screen) as soon as a plan arrived.
   if (typeof estimate.always_on_cost_per_month_usd !== "number") return null;
-  const alwaysOn = dollars(estimate.always_on_cost_per_month_usd);
-  const tailored = dollars(estimate.cost_per_month_usd);
-  // Also null when they differ by less than a cent: "$98.41 → $98.41" says nothing.
-  if (estimate.cost_per_month_usd >= estimate.always_on_cost_per_month_usd || alwaysOn === tailored) return null;
-  return `Always-on runtime ≈ ${alwaysOn} / month → Tailored ≈ ${tailored} / month`;
+  const noSuspend = dollars(estimate.always_on_cost_per_month_usd);
+  // Also null when they differ by less than a cent: "$98.41 vs $98.41" says nothing.
+  if (estimate.cost_per_month_usd >= estimate.always_on_cost_per_month_usd || noSuspend === dollars(estimate.cost_per_month_usd)) {
+    return null;
+  }
+  return `With no auto-suspend, the same size would cost ≈ ${noSuspend} / month, however often it runs.`;
 }
 
 /** "about 16% of your $40.00 budget", or null with no budget or when over it (the warning says that). */

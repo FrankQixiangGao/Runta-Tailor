@@ -11,26 +11,12 @@ import { Confetti } from "./components/Confetti";
 import { MessageList } from "./components/MessageList";
 import { ProviderMissing } from "./components/ProviderMissing";
 import { buildReport } from "./format";
-import type { LaunchResult, Message, NewMessage, Plan, QuestionField, Status } from "./types";
+import type { ChatState, LaunchResult, Message, NewMessage, Plan, Status, TaskFields } from "./types";
 
-/** What the user has told us so far. The backend keeps no conversation, so the page does. */
-interface Conversation {
-  /** The task as the user described it. */
-  description: string;
-  /** Replies to follow-up questions, by field. */
-  answers: Partial<Record<QuestionField, string>>;
-  /** The field the last question asked about, if we are waiting for an answer. */
-  pendingField: QuestionField | null;
-}
+type PlanMessage = Extract<Message, { kind: "plan" }>;
 
-const EMPTY_CONVERSATION: Conversation = { description: "", answers: {}, pendingField: null };
-
-/**
- * Said instead of the full greeting when the user was already greeted and their
- * message still has no clear task in it. Repeating the introduction would feel robotic.
- */
-const ASK_FOR_THE_TASK =
-  "Happy to help. Tell me a bit more: what should the agent actually do, and roughly how often? One sentence is enough.";
+/** A chat with nothing in it yet. */
+const EMPTY_CHAT: ChatState = {};
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";
@@ -40,7 +26,11 @@ export function App() {
   const [status, setStatus] = useState<Status | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [conversation, setConversation] = useState<Conversation>(EMPTY_CONVERSATION);
+  // What the chat knows so far. The backend keeps no conversation, so the page does.
+  const [chatState, setChatState] = useState<ChatState>(EMPTY_CHAT);
+  // True while the last question was "what should the agent do?": the example tasks
+  // are shown again, so there is something to click.
+  const [askingForTask, setAskingForTask] = useState(false);
   // Shown as the last line of the chat while we wait for the backend. While it is
   // set, the message box and the Launch button are locked, so the conversation and
   // the plan cannot change under a request that is on its way.
@@ -54,6 +44,8 @@ export function App() {
   const nextId = useRef(1);
   // True once the greeting has been shown, so it is not repeated.
   const hasGreeted = useRef(false);
+  // Counts plan recomputes, so an older answer that arrives late cannot overwrite a newer one.
+  const latestRecompute = useRef(0);
 
   function addMessage(message: NewMessage): number {
     const id = nextId.current++;
@@ -61,11 +53,28 @@ export function App() {
     return id;
   }
 
-  // Step 0: check for a model provider before asking the user anything.
+  /** Changes one plan card. `changes` may be a function of the card as it is now. */
+  function updatePlanMessage(id: number, changes: Partial<PlanMessage> | ((now: PlanMessage) => Partial<PlanMessage>)) {
+    setMessages((previous) =>
+      previous.map((message) => {
+        if (message.id !== id || message.kind !== "plan") return message;
+        return { ...message, ...(typeof changes === "function" ? changes(message) : changes) };
+      }),
+    );
+  }
+
+  // Step 0: check for a model provider before asking the user anything. If there is
+  // one, Tailor introduces itself, so the user is greeted before they type.
   async function checkStatus() {
     try {
-      setStatus(await api.getStatus());
+      const newStatus = await api.getStatus();
+      setStatus(newStatus);
       setStartError(null);
+      // `greeting` is missing from an older backend: then there is simply no introduction.
+      if (newStatus.provider_ready && newStatus.greeting && !hasGreeted.current) {
+        hasGreeted.current = true;
+        addMessage({ kind: "assistant", text: newStatus.greeting });
+      }
     } catch (error) {
       setStartError(errorText(error));
     }
@@ -74,51 +83,56 @@ export function App() {
     void checkStatus();
   }, []);
 
-  // Step 1: the user sends a message. It is either a new task description or the
-  // answer to the follow-up question we just asked.
+  // Step 1: the user sends a message. The backend reads it for the task, the
+  // frequency and the budget, adds them to what it knew, and asks for what is
+  // still missing, or answers with the plan.
   async function handleSend(text: string) {
-    const answeredField = conversation.pendingField;
-    let next: Conversation;
-    if (answeredField) {
-      // An answer: keep the task, add this answer to the ones we already have.
-      next = { ...conversation, answers: { ...conversation.answers, [answeredField]: text }, pendingField: null };
-    } else {
-      // A new task: start over, earlier answers no longer apply.
-      next = { description: text, answers: {}, pendingField: null };
-    }
-
     addMessage({ kind: "user", text });
-    // A new message makes any earlier plan out of date: it can no longer be launched.
-    setLaunchablePlanId(null);
     setBusyText("Reading your message…");
     try {
-      const reply = await api.sendChat(next.description, next.answers);
-      if (reply.greeting !== undefined) {
-        // "Hi" or small talk: no task yet, so the next message is read as a new task.
-        setConversation(EMPTY_CONVERSATION);
-        addMessage({ kind: "assistant", text: hasGreeted.current ? ASK_FOR_THE_TASK : reply.greeting });
-        hasGreeted.current = true;
-        // Small talk does not replace an earlier plan, so that plan stays launchable.
-        setLaunchablePlanId(launchablePlanId);
-      } else if (reply.question) {
-        // The backend asks about one missing field at a time, each at most once.
-        setConversation({ ...next, pendingField: reply.question.field });
+      const reply = await api.sendChat(text, chatState);
+      setChatState(reply.state);
+      setAskingForTask(reply.question?.slot === "task");
+      if (reply.question) {
         addMessage({ kind: "assistant", text: reply.question.text });
       } else {
-        setConversation(next);
-        addMessage({
-          kind: "assistant",
-          text: "Here is a setup that fits. Nothing is created until you press the button. To change it, just describe the task again.",
+        addMessage({ kind: "assistant", text: reply.text });
+        const planId = addMessage({
+          kind: "plan",
+          fields: reply.plan.fields,
+          plan: reply.plan,
+          suggestion: reply.suggestion ?? null, // an older backend sends no suggestion
+          keptMine: false,
+          fieldsBeforeSuggestion: null,
+          updating: false,
         });
-        setLaunchablePlanId(addMessage({ kind: "plan", plan: reply.plan }));
+        // Only the newest plan can be changed and launched.
+        setLaunchablePlanId(planId);
       }
     } catch (error) {
-      // `conversation` was not updated, so a failed answer leaves its question open:
-      // the user's next message is still read as the answer, not as a new task.
-      const whatNext = answeredField ? " Please send your answer again." : "";
-      addMessage({ kind: "error", text: errorText(error) + whatNext });
+      // `chatState` was not updated, so nothing the user said before is lost.
+      addMessage({ kind: "error", text: `${errorText(error)} Please send it again.` });
     } finally {
       setBusyText(null);
+    }
+  }
+
+  // Step 1b: the user changes a setting on the plan card, or takes or undoes Tailor's
+  // suggestion. The backend recomputes the plan and the suggestion; nothing is created.
+  async function handleChangeFields(planId: number, fields: TaskFields, fieldsBeforeSuggestion: TaskFields | null) {
+    const thisRecompute = ++latestRecompute.current;
+    // The card shows the new settings at once. Launch stays off until the new plan is
+    // here, so what launches is what is shown.
+    updatePlanMessage(planId, { fields, updating: true, keptMine: false, fieldsBeforeSuggestion });
+    try {
+      const reply = await api.getPlan(fields);
+      if (thisRecompute !== latestRecompute.current) return; // a newer change is on its way
+      updatePlanMessage(planId, { plan: reply.plan, suggestion: reply.suggestion, updating: false });
+    } catch (error) {
+      if (thisRecompute !== latestRecompute.current) return;
+      // Put the settings back to the last plan that was computed, which is what would launch.
+      updatePlanMessage(planId, (now) => ({ fields: now.plan.fields, updating: false }));
+      addMessage({ kind: "error", text: `Could not update the plan: ${errorText(error)}` });
     }
   }
 
@@ -148,13 +162,18 @@ export function App() {
   }
 
   const isBusy = busyText !== null;
-  const isEmpty = messages.length === 0;
+  // The welcome title stays until the user writes something; the example tasks too,
+  // and they come back whenever Tailor asks what the agent should do.
+  const userHasWritten = messages.some((message) => message.kind === "user");
+  const showExamples = !userHasWritten || askingForTask;
 
   return (
     <>
       {showConfetti && <Confetti onDone={hideConfetti} />}
       <header className="topbar">
-        <span className="brand">Runta Tailor</span>
+        <span className="brand">
+          <span className="wordmark">RUNTA</span> Tailor
+        </span>
         <span className="pill">
           <span className="pill-tag">Prototype</span> A step inside Runta onboarding
         </span>
@@ -174,12 +193,9 @@ export function App() {
       )}
 
       <main>
-        {isEmpty && (
+        {!userHasWritten && (
           <div className="welcome">
             <h1>Set up an agent that fits your budget.</h1>
-            <p className="lead">
-              Tell me what your agent should do. I will size it, set auto-suspend, and show what it saves.
-            </p>
           </div>
         )}
 
@@ -196,13 +212,15 @@ export function App() {
             busyText={busyText}
             status={status}
             launchablePlanId={isBusy ? null : launchablePlanId}
+            onChangeFields={handleChangeFields}
+            onKeepMine={(planId, keptMine) => updatePlanMessage(planId, { keptMine })}
             onLaunch={handleLaunch}
             onShare={handleShare}
           />
         )}
       </main>
 
-      {status?.provider_ready && <Composer disabled={isBusy} showExamples={isEmpty} onSend={handleSend} />}
+      {status?.provider_ready && <Composer disabled={isBusy} showExamples={showExamples} onSend={handleSend} />}
     </>
   );
 }

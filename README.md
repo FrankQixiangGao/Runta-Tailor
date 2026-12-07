@@ -28,10 +28,13 @@ make mock
 
 Open http://localhost:5178. No keys, no network. What you will see:
 
-1. A chat with three example tasks. Pick one, or type your own.
-2. A greeting if the message has no task yet ("Hi"). A follow-up question if the frequency or
-   budget is missing (frequency first), then a plan card.
-3. After "Create agent and do a first run": the savings, the monthly estimate, and a
+1. Tailor introduces itself, with three example tasks. Pick one, or type your own.
+2. Tailor reads every message for the task, how often it runs and the budget, keeps what it
+   has, says back what it understood and asks for what is missing. Then a plan card. Every setting on the card can be
+   changed, and the estimate is recomputed at once.
+3. When a rule fires, "Tailor suggests" next to the plan: what you asked for and its cost,
+   Tailor's setup and its cost, and why. "Use Tailor's suggestion" or "Keep mine".
+4. After "Create agent and do a first run": the savings, the monthly estimate, and a
    "Share with your manager" report.
 
 Other commands (`make` lists them all): `make test` runs every check, `make dev` gives
@@ -71,11 +74,18 @@ True in both modes:
 
 ## Design decisions
 
-- **The model only extracts; code decides.** Claude Haiku turns the chat into four
-  fields (task size, usage, budget, runs per day). Plain rules map those to sizes and
-  policies, so the same input always gives the same plan and every number is testable.
-- **Follow-up questions are fixed text in code**, asked one at a time and once each. No
-  model-written text reaches the page, and what the user types never reaches the agent.
+- **The model only extracts; code decides.** Claude Haiku reads each message into a few
+  fields (task, runs per day, budget, whether it keeps state or needs a login, which sites).
+  Plain rules decide the questions, the plan and the suggestions, so the same input always
+  gives the same plan and every number is testable. The rules are written down in
+  [docs/conversation-spec.md](docs/conversation-spec.md).
+- **Tailor pushes back with a reason, not a question.** Fixed rules in
+  `backend/planning/suggest.py`: at most one cost suggestion (idle time, over budget, more
+  runs than needed) plus at most one safety tip (network, secrets). The user picks with one
+  click, and can always keep their own setup or switch back.
+- **Questions are fixed text in code** (`backend/planning/conversation.py`), one at a time,
+  each slot at most twice before a stated default. No model-written text reaches the page,
+  and what the user types never reaches the agent.
 - **Check for a model provider first.** An agent cannot run without one and the API
   cannot create one, so the user is sent to the dashboard before any time is spent.
 - **Show the plan before creating anything.** Launching costs money, so it takes an
@@ -109,8 +119,10 @@ worth reading:
 ```
 backend/             Python backend
   server.py          START HERE: reads all settings, picks mock or live, starts the server
-  api/               routes.py (the 3 endpoints) and security.py (checks on every request)
-  planning/          extract.py (the one Claude call), sizing.py (rules), pricing.py (prices)
+  api/               routes.py (the 4 endpoints) and security.py (checks on every request)
+  planning/          extract.py (the one Claude call), sizing.py (rules), pricing.py (prices),
+                     conversation.py (what to ask next), suggest.py (Tailor's suggestion)
+docs/                conversation-spec.md: how Tailor talks, the rules the code follows
   runta/             client.py (one method per Runta call), flow.py (the launch steps)
   mock.py            offline stand-ins for Claude and Runta
 tests/               pytest, same folders as backend/

@@ -2,20 +2,23 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  askedForText,
   budgetShareText,
   buildReport,
-  comparisonText,
   describeShutdown,
   describeSuspend,
   lifetimeLabel,
+  noSuspendText,
   overBudgetText,
   runsLabel,
+  runsPerDayText,
   sizeLabel,
+  suggestedText,
 } from "./format";
 import type { LaunchResult, Plan } from "./types";
 
 const plan: Plan = {
-  fields: { task_size: "M", usage: "test", budget_usd: 40, runs_per_day: 3, runs_per_day_is_default: false },
+  fields: { task_size: "M", usage: "test", budget_usd: 40, runs_per_day: 3, runs_per_day_is_default: false, task_kind: "other", needs_state: false, needs_state_is_assumed: false, needs_credentials: false, target_domains: [] },
   vcpus: 2,
   memory_mib: 2048,
   disk_gib: 32,
@@ -47,19 +50,35 @@ describe("wording", () => {
 
   it("spells out the size and the lifetime instead of codes", () => {
     expect(sizeLabel(plan)).toBe("Medium (~10 min per run, assumed)");
-    expect(lifetimeLabel(plan.fields)).toBe("Trial: suspends when idle, shuts down after a fixed time");
+    expect(lifetimeLabel(plan.fields)).toBe("For trying it out: the same settings as Shut down after each run");
     expect(lifetimeLabel({ ...plan.fields, usage: "always_on" })).toBe(
-      "Long-running: never shuts down, suspends when idle (wake-up not verified)",
+      "Never shuts down, suspends when idle (wake-up not verified)",
     );
+    expect(lifetimeLabel({ ...plan.fields, usage: "shut_down_after_run" })).toContain("(not verified)");
   });
 
-  it("puts the always-on cost next to the plan's cost, only when the plan is cheaper", () => {
-    expect(comparisonText(plan.estimate)).toBe("Always-on runtime ≈ $98.41 / month → Tailored ≈ $6.53 / month");
-    expect(comparisonText({ ...plan.estimate, cost_per_month_usd: 98.41 })).toBeNull();
-    expect(comparisonText({ ...plan.estimate, cost_per_month_usd: 98.409 })).toBeNull(); // same after rounding
-    // An older backend that is still running sends no always-on figure: no crash, no headline.
+  it("words both sides of Tailor's suggestion", () => {
+    expect(askedForText({ ...plan.fields, usage: "always_on" })).toBe("always-on, 3 runs a day");
+    expect(runsPerDayText(1)).toBe("1 run a day");
+    expect(runsPerDayText(1 / 7)).toBe("0.14 runs a day");
+    const changes = [
+      { title: "Shut down after each run", why: "…", applied: true },
+      { title: "1 run a day", why: "…", applied: true },
+      { title: "Network access only to the sites it scrapes", why: "…", applied: false },
+    ];
+    // Advice that is not applied is not part of the suggested plan.
+    expect(suggestedText(changes)).toBe("shut down after each run, 1 run a day");
+  });
+
+  it("gives the no-auto-suspend cost for comparison, only when the plan is cheaper", () => {
+    expect(noSuspendText(plan.estimate)).toBe(
+      "With no auto-suspend, the same size would cost ≈ $98.41 / month, however often it runs.",
+    );
+    expect(noSuspendText({ ...plan.estimate, cost_per_month_usd: 98.41 })).toBeNull();
+    expect(noSuspendText({ ...plan.estimate, cost_per_month_usd: 98.409 })).toBeNull(); // same after rounding
+    // An older backend that is still running sends no such figure: no crash, no line.
     const fromOldBackend = { ...plan.estimate, always_on_cost_per_month_usd: undefined } as unknown as Plan["estimate"];
-    expect(comparisonText(fromOldBackend)).toBeNull();
+    expect(noSuspendText(fromOldBackend)).toBeNull();
   });
 
   it("gives the share of the budget, but not without a budget or when over it", () => {

@@ -1,7 +1,10 @@
 // Calls to our own local backend. Same origin only: the page never talks to
 // Runta or Anthropic directly and never sees an API key.
 
-import type { ChatReply, LaunchResult, Plan, QuestionField, Status, TaskFields } from "./types";
+import type { ChatReply, ChatState, LaunchResult, Plan, PlanReply, Status, TaskFields } from "./types";
+
+export const OUTDATED_SERVER =
+  "The server running now is older than this page. Stop it, start it again (for example `make mock`), and reload the page.";
 
 async function request<T>(path: string, body?: unknown): Promise<T> {
   const options: RequestInit = body
@@ -10,6 +13,8 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, options);
   // Every answer from our backend is JSON; anything else means it is not running properly.
   const data = await response.json().catch(() => ({}));
+  // A 404 with no message of ours: this page is newer than the server that is running.
+  if (response.status === 404 && data.error === undefined) throw new Error(OUTDATED_SERVER);
   if (!response.ok) throw new Error(data.error ?? "Request failed.");
   return data as T;
 }
@@ -20,15 +25,20 @@ export function getStatus(): Promise<Status> {
 }
 
 /**
- * One chat turn. The backend keeps no conversation, so we send the task
- * description and every follow-up answer so far, each time.
+ * One chat turn. The backend keeps no conversation, so we send the new message
+ * with the state from the last reply, and keep the state that comes back.
  */
-export function sendChat(description: string, answers: Partial<Record<QuestionField, string>>): Promise<ChatReply> {
-  return request("/api/chat", { description, answers });
+export function sendChat(message: string, state: ChatState): Promise<ChatReply> {
+  return request("/api/chat", { message, state });
+}
+
+/** Recomputes the plan and Tailor's suggestion after an edit on the plan card. Creates nothing. */
+export function getPlan(fields: TaskFields): Promise<PlanReply> {
+  return request("/api/plan", { fields });
 }
 
 /**
- * Creates the agent and does the first run. Only the four fields are sent: the
+ * Creates the agent and does the first run. Only the task fields are sent: the
  * backend rebuilds the plan itself, so the page cannot choose sizes or policies.
  */
 export function launch(fields: TaskFields): Promise<{ plan: Plan; result: LaunchResult }> {

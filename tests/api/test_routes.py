@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 
 from backend.api.routes import PUBLIC_DIR, AppConfig, create_app
 from backend.mock import MockRunta, mock_extract
-from backend.planning.extract import NoTaskError
 from backend.runta import flow
 from backend.runta.client import RuntaApiError
 
@@ -40,11 +39,12 @@ def client() -> TestClient:
 def test_status_then_chat_then_launch(client):
     status = client.get("/api/status").json()
     assert status["mock_mode"] is True and status["provider_ready"] is True
+    assert "before anything runs" in status["greeting"]  # Tailor introduces itself first
 
-    response = client.post("/api/chat", json={"description": "Try a small scraping script 3 times a day. Budget $40 a month."})
+    response = client.post("/api/chat", json={"message": "Try a small scraping script 3 times a day. Budget $40 a month."})
     assert response.status_code == 200
     plan = response.json()["plan"]  # nothing is missing, so no follow-up question
-    assert plan["fields"] == {"task_size": "M", "usage": "test", "budget_usd": 40, "runs_per_day": 3, "runs_per_day_is_default": False}
+    assert plan["fields"] == {"task_size": "M", "usage": "test", "budget_usd": 40, "runs_per_day": 3, "runs_per_day_is_default": False, "task_kind": "scraping", "needs_state": False, "needs_state_is_assumed": False, "needs_credentials": False, "target_domains": []}
     assert plan["memory_mib"] == 2048
 
     response = client.post("/api/launch", json={"fields": plan["fields"]})
@@ -58,49 +58,70 @@ def test_status_then_chat_then_launch(client):
     assert result["savings"]["percent"] == pytest.approx(14.78, abs=0.01)
 
 
-def test_chat_asks_for_missing_fields_one_at_a_time(client):
-    description = "Summarize my inbox"
+def test_chat_returns_tailors_suggestion_next_to_the_plan(client):
+    reply = client.post("/api/chat", json={"message": "Summarize my inbox 3 times a day. Budget $20."}).json()
+    # 3 runs a day: more than 2, so the plan suspends instead of shutting down (spec defaults).
+    assert reply["plan"]["fields"]["usage"] == "always_on"
+    titles = [change["title"] for change in reply["suggestion"]["changes"]]
+    # One cost rule, plus one safety rule (an inbox needs a login).
+    assert titles == ["Shut down after each run", "Keep its login or key in Runta secrets"]
 
-    # Frequency first, budget last, and each question repeats back what was understood.
-    first = client.post("/api/chat", json={"description": description}).json()
-    assert first["question"]["field"] == "runs_per_day"
-    assert first["question"]["text"].startswith("Got it, that sounds like a light task.")
 
-    second = client.post("/api/chat", json={"description": description, "answers": {"runs_per_day": "twice, so 2"}}).json()
-    assert second["question"]["field"] == "budget_usd"
-    assert second["question"]["text"].startswith("OK, 2 times a day.")
+def test_plan_endpoint_recomputes_after_an_edit_and_creates_nothing(client):
+    edited = {**S_FIELDS, "runs_per_day": 2}
+    reply = client.post("/api/plan", json={"fields": edited}).json()
+    assert reply["plan"]["fields"]["runs_per_day"] == 2
+    assert reply["suggestion"] is None  # a test runtime already shuts down
 
-    answers = {"runs_per_day": "twice, so 2", "budget_usd": "about 30"}
-    plan = client.post("/api/chat", json={"description": description, "answers": answers}).json()["plan"]
-    assert plan["fields"]["budget_usd"] == 30
-    assert plan["fields"]["runs_per_day"] == 2
+    # Taking the suggestion is just sending its fields: the launch rebuilds the same plan.
+    asked = client.post("/api/plan", json={"fields": {**S_FIELDS, "usage": "always_on"}}).json()
+    suggested_plan = asked["suggestion"]["plan"]
+    launched = client.post("/api/launch", json={"fields": suggested_plan["fields"]}).json()
+    assert launched["plan"] == suggested_plan
+    assert launched["result"]["applied_auto_shutdown_policy"]["mode"] == "enabled"
+
+
+def say(client, message: str, state: dict | None = None) -> dict:
+    """One chat turn, sending back the state from the last reply, as the page does."""
+    response = client.post("/api/chat", json={"message": message, "state": state or {}})
+    assert response.status_code == 200, response.json()
+    return response.json()
+
+
+def test_chat_keeps_what_it_was_told_and_asks_for_what_is_missing(client):
+    # Frequency before the task: it is kept, and not asked for again.
+    first = say(client, "3 time a day")
+    assert first["question"]["slot"] == "task"
+    assert first["question"]["text"].startswith("Got it: 3 times a day.")
+
+    second = say(client, "Summarize my inbox", first["state"])
+    assert second["question"]["slot"] == "budget_usd"
+
+    third = say(client, "about 30", second["state"])
+    assert third["text"].startswith("Got it: a $30 monthly budget.")
+    assert (third["plan"]["fields"]["runs_per_day"], third["plan"]["fields"]["budget_usd"]) == (3, 30)
+    # A plan ends the conversation: the next message starts from an empty state.
+    assert third["state"]["task"] is None and third["state"]["asked"] == {}
 
 
 @pytest.mark.parametrize("message", ["Hi", "hello!", "What can you do?", "你好"])
-def test_a_greeting_gets_a_greeting_back_not_a_budget_question(client, message):
-    reply = client.post("/api/chat", json={"description": message}).json()
-    assert set(reply) == {"greeting"}
-    assert "What should your agent do?" in reply["greeting"]
+def test_small_talk_gets_asked_for_the_task(client, message):
+    reply = say(client, message)
+    assert reply["question"]["slot"] == "task"
+    assert reply["question"]["text"].startswith("What should the agent actually do?")
 
 
-def test_no_task_while_a_question_is_open_is_an_error_not_a_greeting():
-    # Live mode only: the model may call an odd answer "no task". The task must not be dropped.
-    def says_no_task(description, answers):
-        raise NoTaskError()
+def test_unsure_answers_end_in_a_labelled_default_not_a_loop(client):
+    reply = say(client, "Summarize my inbox")
+    reply = say(client, "not sure", reply["state"])
+    reply = say(client, "not sure", reply["state"])
+    # The frequency was asked twice: it moves on to the budget and says what it assumed.
+    assert reply["question"]["slot"] == "budget_usd"
+    assert reply["question"]["text"].startswith("I will assume it runs once a day")
 
-    response = make_client(extract=says_no_task).post(
-        "/api/chat", json={"description": "Summarize my inbox", "answers": {"runs_per_day": "hmm?"}}
-    )
-    assert response.status_code == 422
-
-
-def test_chat_never_asks_the_same_question_twice(client):
-    # The user declines both questions: the plan falls back to labelled defaults.
-    answers = {"budget_usd": "no budget", "runs_per_day": "not sure"}
-    plan = client.post("/api/chat", json={"description": "Summarize my inbox", "answers": answers}).json()["plan"]
-    assert plan["fields"]["budget_usd"] is None
-    assert plan["fields"]["runs_per_day"] == 1
-    assert plan["fields"]["runs_per_day_is_default"] is True
+    reply = say(client, "no budget", reply["state"])
+    assert reply["plan"]["fields"]["runs_per_day"] == 1
+    assert reply["plan"]["fields"]["runs_per_day_is_default"] is True
 
 
 @pytest.mark.skipif(not (PUBLIC_DIR / "index.html").exists(), reason="page not built: run `npm run build` in frontend/")
@@ -114,12 +135,15 @@ def test_serves_the_built_page_and_no_other_files(client):
 
 
 def test_rejects_bad_input(client):
-    assert client.post("/api/chat", json={"description": "   "}).status_code == 400
-    assert client.post("/api/chat", json={"description": "x" * 2001}).status_code == 400
+    assert client.post("/api/chat", json={"message": "   "}).status_code == 400
+    assert client.post("/api/chat", json={"message": "x" * 2001}).status_code == 400
     assert client.post("/api/chat", json={}).status_code == 400
-    assert client.post("/api/chat", json={"description": "x", "answers": {"task_size": "L"}}).status_code == 400
-    assert client.post("/api/chat", json={"description": "x", "answers": {"budget_usd": "9" * 201}}).status_code == 400
+    assert client.post("/api/chat", json={"message": "x", "state": {"runs_per_day": -1}}).status_code == 400
+    assert client.post("/api/chat", json={"message": "x", "state": {"admin": True}}).status_code == 400
     assert client.post("/api/launch", json={"fields": {"task_size": "XL"}}).status_code == 400
+    assert client.post("/api/plan", json={"fields": {**S_FIELDS, "runs_per_day": 0}}).status_code == 400
+    assert client.post("/api/plan", json={"fields": {**S_FIELDS, "task_kind": "hacking"}}).status_code == 400
+    assert client.post("/api/plan", json={"fields": {**S_FIELDS, "vcpus": 64}}).status_code == 400  # unknown key
     assert client.post("/api/chat", content="x" * 20_000, headers={"Content-Type": "application/json"}).status_code == 413
 
 
@@ -177,19 +201,19 @@ def test_a_failed_launch_tells_the_user_what_happened_to_the_agent():
     assert "accepted our request to delete the agent" in response.json()["error"]
 
 
-@pytest.mark.parametrize("description", ["Summarize my inbox 5000 times a day", "Summarize my inbox. Budget $9999999"])
-def test_out_of_range_numbers_get_a_clear_message_not_a_server_error(client, description):
-    response = client.post("/api/chat", json={"description": description})
+@pytest.mark.parametrize("message", ["Summarize my inbox 5000 times a day", "Summarize my inbox. Budget $9999999"])
+def test_out_of_range_numbers_get_a_clear_message_not_a_server_error(client, message):
+    response = client.post("/api/chat", json={"message": message})
     assert response.status_code == 422
     assert "out of range" in response.json()["error"]
 
 
 def test_an_unexpected_error_is_logged_by_type_only(caplog):
-    def broken_extract(description, answers):
-        raise RuntimeError(f"something broke while handling: {description}")
+    def broken_extract(message, pending):
+        raise RuntimeError(f"something broke while handling: {message}")
 
     client = make_client(extract=broken_extract)
-    response = client.post("/api/chat", json={"description": "my private task text"})
+    response = client.post("/api/chat", json={"message": "my private task text"})
 
     assert response.status_code == 500
     assert response.json() == {"error": "Something went wrong on the server."}
@@ -210,9 +234,8 @@ def test_unconfirmed_create_tells_the_user_to_check_the_dashboard():
 
 
 def test_the_big_repo_starter_example_runs_once_a_night(client):
-    description = "Clone our big company repo and run the tests every night."
-    assert client.post("/api/chat", json={"description": description}).json()["question"]["field"] == "budget_usd"
+    first = say(client, "Run our repo's tests every night")
+    assert first["question"]["slot"] == "budget_usd"
 
-    reply = client.post("/api/chat", json={"description": description, "answers": {"budget_usd": "about 150"}}).json()
-    fields = reply["plan"]["fields"]
+    fields = say(client, "about 150", first["state"])["plan"]["fields"]
     assert (fields["task_size"], fields["runs_per_day"], fields["runs_per_day_is_default"]) == ("L", 1, False)
