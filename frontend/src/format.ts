@@ -128,7 +128,7 @@ export function buildReport(plan: Plan, result: LaunchResult, pricesAsOf: string
   }
 
   return [
-    "Runta Tailor: agent setup summary",
+    "Runta Tailor: runtime setup summary",
     "",
     `1. Token savings: ${savings}.`,
     `2. Monthly cost: about ${dollars(estimate.cost_per_month_usd)} at ${runsLabel(fields)} run(s) per day ${estimateLabel(pricesAsOf)}. Runtime only; model fees not included. Idle time (suspended or shut down) is counted as free: from Runta's daily billing, not confirmed by Runta.`,

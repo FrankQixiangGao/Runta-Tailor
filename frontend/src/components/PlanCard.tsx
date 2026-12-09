@@ -206,7 +206,7 @@ export function PlanCard(props: Props) {
             disabled={!canLaunch}
             onClick={() => setLaunchDialogOpen(true)}
           >
-            Create agent and do a first run
+            Create runtime and do a first run
           </button>
           {launchDialogOpen && (
             <LaunchDialog
@@ -215,7 +215,7 @@ export function PlanCard(props: Props) {
                   ? publicDemoNote(publicDemo)
                   : props.mockMode
                     ? "Mock mode: nothing is created in Runta."
-                    : "This creates one billable agent in your Runta account."
+                    : "This creates one billable runtime in your Runta account."
               }
               needsAccessCode={publicDemo !== null}
               initialRepoUrl={props.lastRepoUrl}
@@ -229,7 +229,7 @@ export function PlanCard(props: Props) {
           {publicDemo ? (
             <p className="muted">{demoRefusal ?? publicDemoNote(publicDemo)}</p>
           ) : (
-            <p className="muted">In live mode this creates one billable agent in your Runta account.</p>
+            <p className="muted">In live mode this creates one billable runtime in your Runta account.</p>
           )}
         </>
       )}
@@ -291,7 +291,7 @@ export function PlanCard(props: Props) {
         <p>
           How we estimate: unit prices as of {pricesAsOf} times size times the hours the runtime is up (running,
           or waiting idle before it suspends). "Left on 24/7" is the same size with no auto-suspend, what a new
-          agent does by default. A suspended or shut-down runtime is counted as free: Runta's daily billing for
+          runtime does by default. A suspended or shut-down runtime is counted as free: Runta's daily billing for
           Dec 3-5 charged memory and disk only for the hours a runtime ran, and nothing while it was paused.
           Runta has not confirmed this. Model (token) fees are not included. Scheduling is not included in this
           prototype: Create does one first run now.
@@ -406,15 +406,15 @@ function parse(text: string): number | null {
 
 /** Why the public demo cannot create an agent right now, or null when it can. */
 function publicDemoRefusal(demo: PublicDemoStatus): string | null {
-  if (!demo.launch_enabled) return "Creating agents is switched off for this demo right now.";
-  if (demo.launches_left === 0) return "This demo has created as many agents as it may for now. Please try again tomorrow.";
+  if (!demo.launch_enabled) return "Creating runtimes is switched off for this demo right now.";
+  if (demo.launches_left === 0) return "This demo has created as many runtimes as it may for now. Please try again tomorrow.";
   return null;
 }
 
 /** What "Create" does on the public demo, said before the visitor clicks it. */
 function publicDemoNote(demo: PublicDemoStatus): string {
   return (
-    "This creates one real agent in Runta. It needs an access code. On this demo the agent shuts " +
+    "This creates one real runtime in Runta. It needs an access code. On this demo the runtime shuts " +
     `down ${demo.shutdown_after_minutes} minutes after it is created, whatever the plan says, and is ` +
     `deleted ${demo.delete_after_minutes} minutes after it is created.`
   );

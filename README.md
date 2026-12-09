@@ -1,17 +1,17 @@
 # Runta Tailor (prototype)
 
-Budget-first setup for Runta: an agent cut to fit the task and the budget.
+Budget-first setup for Runta: a runtime cut to fit the task and the budget.
 
 A new user clicks "+ New runtime" and describes the task in a chat. Tailor asks only for
 what is missing (how often it runs, the budget), shows a plan with its estimated monthly
 cost, then pushes back like a tailor: one suggestion at a time, each with a specific
-reason and [Accept] [Keep mine]. Once the plan is fitted, it creates the agent with
+reason and [Accept] [Keep mine]. Once the plan is fitted, it creates the runtime with
 auto-suspend set (and auto-shutdown, for a trial), does one first run (a sample task, or
 a summary of the visitor's own public GitHub repo), shows the token savings Runta reported,
 and lists the new runtime on the dashboard with its estimated cost per month. One click
 turns the result into a short report for a manager.
 
-**Try it: https://runta-tailor.vercel.app** (live against Runta; creating an agent needs
+**Try it: https://runta-tailor.vercel.app** (live against Runta; creating a runtime needs
 an access code, see [Public demo](#public-demo-cloud-run--vercel)). Or run it locally in
 mock mode, below.
 
@@ -21,7 +21,7 @@ TypeScript page, plain HTTP calls to Runta's public REST API.
 
 **Status: mock mode runs end to end. In live mode, the chat (Claude Haiku) has been run
 against the real Anthropic API (2026-12-06, by hand, on real chat messages). A full live
-launch has run once end to end on the public demo (2026-12-07): the agent was created
+launch has run once end to end on the public demo (2026-12-07): the runtime was created
 with a 4-minute idle suspend, did its sample run, and Runta reported 5,005 of 33,864
 estimated tokens saved (15%), all in about 45 seconds.**
 
@@ -45,7 +45,7 @@ flowchart LR
     Spec[["docs/conversation-spec.md<br/>the rules Tailor follows"]]
     Haiku["Claude Haiku<br/>extracts fields only"]
     GitHub["GitHub API<br/>repo is public, size"]
-    Firestore[("Firestore<br/>launches, caps, agents to delete")]
+    Firestore[("Firestore<br/>launches, caps, runtimes to delete")]
     Runta["Runta API<br/>agent, policies, run, token savings"]
     Scheduler["Cloud Scheduler<br/>every 5 min"]
 
@@ -67,7 +67,7 @@ flowchart LR
   [docs/conversation-spec.md](docs/conversation-spec.md) and implemented as plain code in
   `backend/planning/` (conversation, sizing, pricing, suggest). Claude Haiku only turns a
   message into fields.
-- **A launch** runs in the background: it creates the agent, applies the plan's policies
+- **A launch** runs in the background: it creates the runtime, applies the plan's policies
   (and on the public demo, Runta's own auto shutdown and auto delete), does one run, and
   reads the token savings Runta reports. Each step is saved, and the page follows it.
 - **Locally** the same app runs on one machine: the launches and caps are kept in memory,
@@ -99,7 +99,7 @@ Open http://localhost:5178. No keys, no network. What you will see:
    runs per day, lifetime and budget can be changed; the cost is recomputed at once.
 5. **Fitting**: Tailor's suggestions, one at a time, at most three, with
    [Accept] [Keep mine]. "Keep mine" is final. Then "Fitted" and the Create button.
-6. **After "Create agent and do a first run"**: the token savings Runta reported, a
+6. **After "Create runtime and do a first run"**: the token savings Runta reported, a
    "Share with your manager" report, and "See it on the dashboard", where the runtime is
    listed with its estimated cost per month.
 
@@ -129,9 +129,9 @@ Fill in `RUNTA_API_KEY` and `ANTHROPIC_API_KEY`, then:
 make live
 ```
 
-- It **creates a real, billable agent** in your Runta account and does not delete it
+- It **creates a real, billable runtime** in your Runta account and does not delete it
   after a successful setup. Delete it in the Runta dashboard when you are done.
-- If setup fails half-way, the tool asks Runta to delete the agent and tells you whether
+- If setup fails half-way, the tool asks Runta to delete the runtime and tells you whether
   that worked. If Runta never confirmed creating it, the page asks you to check the
   dashboard.
 - The chat calls Claude Haiku (`claude-haiku-5-5`, change it with `ANTHROPIC_MODEL`), only
@@ -144,7 +144,7 @@ make live
 | The dashboard around Tailor | Mock (a shell of one page) | Same mock |
 | Reading each chat message into fields | Claude Haiku | Keyword rules |
 | Questions, plan, sizes, policies, suggestions | Code | Same code |
-| Model provider check, create agent, set policies, first run | Real Runta calls | In-memory fake |
+| Model provider check, create runtime, set policies, first run | Real Runta calls | In-memory fake |
 | "X% fewer tokens" | Reported by Runta for this run | Canned: recorded 2026-12-05 |
 | Dollar figures | Estimate | Same estimate |
 | Network allowlist | Applied only to a run on a visitor's repo (GitHub and the model provider only); otherwise recommended, not applied | Same |
@@ -191,12 +191,12 @@ The API is small, but it is designed the way a public API would be. The principl
 4. **The model extracts, code decides.** Claude Haiku fills fields; every question, price
    and suggestion comes from deterministic, tested rules. The same fields always give the
    same plan.
-5. **Slow work is a resource, not a long request.** Creating an agent takes up to a few
+5. **Slow work is a resource, not a long request.** Creating a runtime takes up to a few
    minutes, so `POST /v1/launches` answers `202` at once with a launch, and
    `GET /v1/launches/{id}` reports its `status` and current `step`. The page can lose its
    connection or reload and still find the launch.
 6. **Retries are safe.** Every launch needs an `Idempotency-Key`. The same key returns the
-   same launch (never a second billable agent); the same key with a different plan is an
+   same launch (never a second billable runtime); the same key with a different plan is an
    error, not a silent second launch.
 7. **One error shape, for programs and people.** Every error, FastAPI's own included, is
    `{"error": {"code", "message", "retryable"}}`, with `Retry-After` on 429. Clients act on
@@ -298,16 +298,16 @@ Every source file starts with a short comment saying what it is for and why.
 ## Public demo (Cloud Run + Vercel)
 
 https://runta-tailor.vercel.app is a public, LIVE deploy: the page on Vercel, the API on Cloud Run with
-`PUBLIC_DEPLOY=1`. Creating an agent needs an access code, launches are capped
-(15 a day, 50 in total), every demo agent is deleted 30 minutes after it is created,
+`PUBLIC_DEPLOY=1`. Creating a runtime needs an access code, launches are capped
+(15 a day, 50 in total), every demo runtime is deleted 30 minutes after it is created,
 and `LAUNCH_ENABLED=0` switches launches off. Steps and controls: [deploy/deploy.md](deploy/deploy.md); redeploy with `deploy/deploy.sh`.
 
 - The API describes itself at https://tailor-api-171782391605.us-central1.run.app/v1/docs.
-- Runta deletes the demo agents itself: each is set to auto shut down 25 minutes after it
+- Runta deletes the demo runtimes itself: each is set to auto shut down 25 minutes after it
   is set up and to auto delete 5 minutes after that. A Cloud Scheduler clean-up job stays
-  as a second line for any agent whose policies could not be set.
+  as a second line for any runtime whose policies could not be set.
 - Launches run as background jobs on Cloud Run and are kept in Firestore, with the
-  launch caps and the list of demo agents to delete.
+  launch caps and the list of demo runtimes to delete.
 - Cloud Run keeps CPU between requests (`--no-cpu-throttling`) so a launch keeps running
   after its request is answered. A $10-a-month billing budget alert on the project
   warns if traffic ever makes that expensive.
@@ -319,7 +319,7 @@ and `LAUNCH_ENABLED=0` switches launches off. Steps and controls: [deploy/deploy
   `.env`. On the public demo they come from Secret Manager instead, with the access code.
 - Locally the server listens on `127.0.0.1` only and rejects requests from other
   websites. The public API accepts browser calls only from the Vercel page, and creating
-  an agent only with the access code.
+  a runtime only with the access code.
 - Everything the page sends (task fields, chat state) is validated on the server; the
   page cannot pick sizes or policies directly.
 - Raw error text from Runta or Anthropic is not logged or shown, only the HTTP status

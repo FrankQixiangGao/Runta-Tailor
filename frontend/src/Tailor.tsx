@@ -230,7 +230,7 @@ export function Tailor({ onExit, onCreated }: Props) {
         kind: "error",
         text: mayHaveReachedServer(error)
           ? "Could not reach the server, so it is not clear whether the setup started. " +
-            "Press Create again to check: it cannot create a second agent."
+            "Press Create again to check: it cannot create a second runtime."
           : errorText(error), // refused before anything started (wrong code, a limit, ...)
       });
       // Either way the same plan may be tried again, with the same key.
@@ -255,7 +255,7 @@ export function Tailor({ onExit, onCreated }: Props) {
       if (resumed && endedLongAgo(ended)) {
         // Found in the browser long after it ended: old news, not a new result.
       } else if (ended.status === "succeeded" && ended.result) {
-        addMessage({ kind: "assistant", text: "Your agent is set up and the first run is done." });
+        addMessage({ kind: "assistant", text: "Your runtime is set up and the first run is done." });
         addMessage({
           kind: "result",
           plan: ended.plan,
@@ -321,8 +321,8 @@ export function Tailor({ onExit, onCreated }: Props) {
       {/* Only on the public demo: say what is real and what protects it. */}
       {status?.public_demo && (
         <p className="banner">
-          PUBLIC DEMO: the chat and the plan are open to everyone. Creating an agent is real (it runs in Runta), needs
-          an access code, and the agent shuts down after {status.public_demo.shutdown_after_minutes} minutes and is
+          PUBLIC DEMO: the chat and the plan are open to everyone. Creating a runtime is real (it runs in Runta), needs
+          an access code, and the runtime shuts down after {status.public_demo.shutdown_after_minutes} minutes and is
           deleted after {status.public_demo.delete_after_minutes}.
         </p>
       )}
@@ -330,7 +330,7 @@ export function Tailor({ onExit, onCreated }: Props) {
       <main>
         {!userHasWritten && (
           <div className="welcome">
-            <h1>Set up an agent that fits your budget.</h1>
+            <h1>Set up a runtime that fits your budget.</h1>
             {/* The way around Tailor. Manual setup is not part of this prototype, so it only says so. */}
             <p className="muted">
               Prefer to set it up yourself?{" "}

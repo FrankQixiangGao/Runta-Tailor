@@ -62,7 +62,7 @@ export function LaunchDialog({ note, needsAccessCode, initialRepoUrl, onSubmit, 
         }}
       >
         <p className="label" id={`${ids}-title`}>
-          Create a real agent
+          Create a real runtime
         </p>
         <p className="muted">{note}</p>
 
@@ -104,7 +104,7 @@ export function LaunchDialog({ note, needsAccessCode, initialRepoUrl, onSubmit, 
             Cancel
           </button>
           <button type="submit" disabled={!ready}>
-            Create agent
+            Create runtime
           </button>
         </div>
       </form>

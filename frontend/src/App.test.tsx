@@ -118,7 +118,7 @@ it("remembers Tailor in the address, so a reload stays in Tailor", async () => {
   // A reload: the page starts again from the address.
   cleanup();
   render(<App />);
-  expect(await screen.findByText("Set up an agent that fits your budget.")).toBeTruthy();
+  expect(await screen.findByText("Set up a runtime that fits your budget.")).toBeTruthy();
 
   await userEvent.click(screen.getByRole("button", { name: "Exit to dashboard" }));
   expect(window.location.hash).toBe("");

@@ -91,11 +91,11 @@ const INTRO = "Hi! I'm Tailor. What should your agent do?";
 const BUDGET_QUESTION = { question: { slot: "budget_usd", text: "What is your monthly budget?" }, state: { asked: 1 } };
 const TASK_QUESTION = { question: { slot: "task", text: "What should the agent actually do?" }, state: { asked: 1 } };
 const PLAN_REPLY = { text: "Here is a setup that fits.", plan, suggestion: null, state: {} };
-const LAUNCH_BUTTON = { name: "Create agent and do a first run" };
+const LAUNCH_BUTTON = { name: "Create runtime and do a first run" };
 
 /** Presses "Create agent" in the pop-up that Create opens, with what was typed there. */
 async function confirmLaunch() {
-  await userEvent.click(await screen.findByRole("button", { name: "Create agent" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Create runtime" }));
 }
 
 /** What a local backend (mock mode) answers to /v1/status. */
@@ -383,13 +383,13 @@ it("on the public demo, Create needs the access code and sends it", async () => 
   expect(screen.queryByLabelText("Access code")).toBeNull();
   await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
   const dialog = screen.getByRole("dialog");
-  expect(screen.getByRole("button", { name: "Create agent" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "Create runtime" })).toHaveProperty("disabled", true);
   await userEvent.type(screen.getByLabelText("Access code"), "open-sesame{Enter}");
 
   expect(dialog.isConnected).toBe(false); // the pop-up closed
   expect(api.startLaunch).toHaveBeenCalledWith(plan.fields, expect.any(String), "open-sesame", undefined);
   // The result says when the agent goes away.
-  expect(await screen.findByText(/Demo agent agent-1 will be deleted automatically at/)).toBeTruthy();
+  expect(await screen.findByText(/Demo runtime agent-1 will be deleted automatically at/)).toBeTruthy();
 });
 
 it("on the public demo, a wrong access code can be corrected without starting over", async () => {
@@ -400,7 +400,7 @@ it("on the public demo, a wrong access code can be corrected without starting ov
 
   await userEvent.click(screen.getByRole("button", LAUNCH_BUTTON));
   await userEvent.type(screen.getByLabelText("Access code"), "wrong");
-  await userEvent.click(screen.getByRole("button", { name: "Create agent" }));
+  await userEvent.click(screen.getByRole("button", { name: "Create runtime" }));
   await screen.findByText("That access code is not right.");
 
   // Nothing was created, so the same plan can still be launched.
@@ -426,7 +426,7 @@ it("on the public demo, Create is off when the demo is out of launches", async (
   await publicDemoWithPlan({ ...PUBLIC_DEMO, launches_left: 0 });
 
   expect(screen.getByRole("button", LAUNCH_BUTTON)).toHaveProperty("disabled", true);
-  expect(screen.getByText(/as many agents as it may for now/)).toBeTruthy();
+  expect(screen.getByText(/as many runtimes as it may for now/)).toBeTruthy();
 });
 
 // ----- Following a launch in the background -----

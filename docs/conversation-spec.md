@@ -150,7 +150,7 @@ Idle time (suspended or shut down) counted as free: based on Runta's daily billi
 [ one suggestion card: change → price, one sentence, Accept / Keep mine ]
 Task size · Runs per day · Lifetime · Budget         (editable)
 Fitted. 1 change accepted · ≈ $1.08 / month
-[ Create agent and do a first run ]
+[ Create runtime and do a first run ]
 ▸ Details & assumptions   (sizes, policies, every assumption and "not applied" note)
 ```
 

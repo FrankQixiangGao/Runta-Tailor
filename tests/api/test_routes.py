@@ -302,7 +302,7 @@ def test_a_failed_launch_tells_the_user_what_happened_to_the_agent():
 
     failed = launch(make_client(RunFails))
     assert failed["status"] == "failed"
-    assert "accepted our request to delete the agent" in failed["error"]["message"]
+    assert "accepted our request to delete the runtime" in failed["error"]["message"]
 
 
 @pytest.mark.parametrize("message", ["Summarize my inbox 5000 times a day", "Summarize my inbox. Budget $9999999"])
@@ -338,7 +338,7 @@ def test_unconfirmed_create_tells_the_user_to_check_the_dashboard():
     failed = launch(make_client(Create504))
     assert failed["error"]["code"] == "runta_unavailable"
     assert "check the Runta dashboard" in failed["error"]["message"]
-    assert "No agent was created" not in failed["error"]["message"]
+    assert "No runtime was created" not in failed["error"]["message"]
 
 
 def test_the_big_repo_starter_example_runs_once_a_night(client):

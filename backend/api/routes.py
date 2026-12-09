@@ -460,7 +460,7 @@ def _check_public_launch(demo: PublicDemo, access_code: str | None, visitor: str
     """The kill switch, then the tries-per-visitor limit, then the access code.
     Raises ApiError when the launch may not go ahead."""
     if not demo.launch_enabled:
-        raise ApiError(503, "launches_disabled", "Creating agents is switched off for this demo right now.")
+        raise ApiError(503, "launches_disabled", "Creating runtimes is switched off for this demo right now.")
     # Every try counts, right or wrong, and the limit is checked BEFORE the code:
     # otherwise someone could keep guessing until a guess got through.
     _refuse_if_limited(demo.code_attempts.refusal(visitor))
@@ -482,11 +482,11 @@ def _reserve_public_launch(demo: PublicDemo, now: datetime) -> None:
         raise ApiError(
             429,
             "launch_cap_reached",
-            "This demo has created as many agents as it may today. Please try again tomorrow.",
+            "This demo has created as many runtimes as it may today. Please try again tomorrow.",
             retryable=True,
             retry_after=int((next_midnight - now).total_seconds()) + 1,
         )
-    raise ApiError(429, "launch_cap_reached", "This demo has created all the agents it may.")
+    raise ApiError(429, "launch_cap_reached", "This demo has created all the runtimes it may.")
 
 
 def _ledger_writer(demo: PublicDemo) -> Callable[[str, datetime], datetime]:

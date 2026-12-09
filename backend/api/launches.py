@@ -43,8 +43,8 @@ INTERRUPTED_AFTER = timedelta(minutes=8)
 INTERRUPTED = ApiError(
     500,
     "launch_interrupted",
-    "The server stopped in the middle of this setup. If an agent was created, it is listed "
-    "in the Runta dashboard (the public demo deletes its agents by itself).",
+    "The server stopped in the middle of this setup. If a runtime was created, it is listed "
+    "in the Runta dashboard (the public demo deletes its runtimes by itself).",
 )
 
 
@@ -231,25 +231,25 @@ def _launch_error(error: Exception) -> ApiError:
         return ApiError(
             502,
             "runta_unavailable",
-            "Runta did not confirm that the agent was created (no answer, or a server error). "
-            "An agent may exist anyway, WITHOUT auto-suspend. Please check the Runta dashboard "
+            "Runta did not confirm that the runtime was created (no answer, or a server error). "
+            "A runtime may exist anyway, WITHOUT auto-suspend. Please check the Runta dashboard "
             "and delete it if it is there.",
         )
     if isinstance(error, flow.LaunchError):
         log.error("Launch failed after the agent was created: %s", error)
         if error.delete_accepted:
-            agent_note = "Runta accepted our request to delete the agent that was created, so it should not keep costing money."
+            agent_note = "Runta accepted our request to delete the runtime that was created, so it should not keep costing money."
         else:
             agent_note = (
-                f"The agent that was created could NOT be deleted (id {error.agent_id}). "
+                f"The runtime that was created could NOT be deleted (id {error.agent_id}). "
                 "It may still cost money: please delete it in the Runta dashboard."
             )
         return ApiError(502, "runta_unavailable", f"Setup did not finish: {error} {agent_note}", retryable=True)
     if isinstance(error, RuntaApiError):
         # Listing providers failed, or Runta clearly refused the create request (a 4xx).
-        return ApiError(502, "runta_unavailable", f"Setup could not start: {error.safe_summary()}. No agent was created.", retryable=True)
+        return ApiError(502, "runta_unavailable", f"Setup could not start: {error.safe_summary()}. No runtime was created.", retryable=True)
     if isinstance(error, httpx.HTTPError):
-        return ApiError(502, "runta_unavailable", "Setup could not start: Runta could not be reached. No agent was created.", retryable=True)
+        return ApiError(502, "runta_unavailable", "Setup could not start: Runta could not be reached. No runtime was created.", retryable=True)
     # A bug. Logged by type only: the message could contain what the user typed.
     log.error("Unexpected error in a launch: %s", type(error).__name__)
     return ApiError(500, "internal_error", "Something went wrong on the server during setup.")

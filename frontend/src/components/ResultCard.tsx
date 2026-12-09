@@ -53,7 +53,7 @@ export function ResultCard({ plan, result, deletesAt, repo, status, onShare, onB
         <DeletionNotice agentId={result.agent_id} deletesAt={deletesAt} />
       ) : (
         <p className="muted">
-          Agent id: {result.agent_id}. It stays in your Runta account, and is billed, until you delete it in the{" "}
+          Runtime id: {result.agent_id}. It stays in your Runta account, and is billed, until you delete it in the{" "}
           {/* The real dashboard: the one this page opens on is only a mock. */}
           <a href={status.dashboard_url} target="_blank" rel="noopener noreferrer">
             Runta dashboard
@@ -61,7 +61,7 @@ export function ResultCard({ plan, result, deletesAt, repo, status, onShare, onB
           .{" "}
           {result.applied_auto_shutdown_policy.mode === "enabled"
             ? "After auto-shutdown it stays off; whether a new run restarts it by itself has not been verified."
-            : "Whether a suspended agent wakes up by itself for a new run has not been verified."}
+            : "Whether a suspended runtime wakes up by itself for a new run has not been verified."}
         </p>
       )}
 
@@ -106,7 +106,7 @@ function SavingsSummary({ result, mockMode }: { result: LaunchResult; mockMode: 
     return (
       <>
         <p className="savings neutral">The first run succeeded, but the token savings could not be read from Runta</p>
-        <p className="muted">Your agent is set up. Check its token savings in the Runta dashboard.</p>
+        <p className="muted">Your runtime is set up. Check its token savings in the Runta dashboard.</p>
       </>
     );
   }
@@ -135,7 +135,7 @@ function DeletionNotice({ agentId, deletesAt }: { agentId: string; deletesAt: st
   const clock = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return (
     <p className="warning" role="status">
-      Demo agent {agentId} will be deleted automatically at {clock}
+      Demo runtime {agentId} will be deleted automatically at {clock}
       {minutesLeft > 0 ? ` (in about ${minutesLeft} min).` : " (any moment now)."} Runta shuts it down a few
       minutes before that.
     </p>

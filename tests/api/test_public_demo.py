@@ -154,7 +154,7 @@ def test_three_launches_per_day_then_refused_until_the_next_day(clock):
     assert refused.status_code == 429
     assert refused.json()["error"] == {
         "code": "launch_cap_reached",
-        "message": "This demo has created as many agents as it may today. Please try again tomorrow.",
+        "message": "This demo has created as many runtimes as it may today. Please try again tomorrow.",
         "retryable": True,
     }
     # 12:00 UTC: twelve hours until the daily cap starts again.

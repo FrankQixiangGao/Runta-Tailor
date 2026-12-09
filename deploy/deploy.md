@@ -13,14 +13,14 @@ Three files stay where their tools look for them: `.dockerignore` and
 `.vercelignore` at the repository root (they keep `.env` out of the image and out
 of the Vercel upload), and `frontend/vercel.json` (Vercel's Root Directory is `frontend`).
 
-The public demo is **live**: "Create agent" makes a real agent in Frank's Runta
+The public demo is **live**: "Create runtime" makes a real runtime in Frank's Runta
 account. So it runs with the protections in `backend/api/public_demo.py`:
 
 | Protection | How |
 |---|---|
-| Access code for "Create agent" (chat and plan stay open) | `LAUNCH_ACCESS_CODE`, a Secret Manager secret |
+| Access code for "Create runtime" (chat and plan stay open) | `LAUNCH_ACCESS_CODE`, a Secret Manager secret |
 | At most 15 launches per UTC day, 50 in total | counted in Firestore (`backend/runta/ledger.py`) |
-| Every demo agent deleted 30 minutes after creation | Runta itself: the agent is set to auto shut down after 25 minutes and auto delete 5 minutes later. Second line: Cloud Scheduler calls `POST /v1/cleanup` every 5 minutes |
+| Every demo runtime deleted 30 minutes after creation | Runta itself: the runtime is set to auto shut down after 25 minutes and auto delete 5 minutes later. Second line: Cloud Scheduler calls `POST /v1/cleanup` every 5 minutes |
 | Kill switch | `LAUNCH_ENABLED=0` |
 | Chat: 10 messages per visitor per minute; 300 a day for all visitors together | in memory (resets on restart) |
 | Tries at the access code: 5 per visitor per minute; 50 a day for all visitors together | in memory (resets on restart) |
@@ -33,7 +33,7 @@ Anthropic Console. The chat limit above only slows abuse down.
 ```
 browser ──► Vercel (the page, static)
    └──────► Cloud Run "tailor-api" (FastAPI, PUBLIC_DEPLOY=1) ──► Runta, Anthropic
-                 ▲                 └──► Firestore (launches, launch count, agents to delete)
+                 ▲                 └──► Firestore (launches, launch count, runtimes to delete)
    Cloud Scheduler, every 5 min: POST /v1/cleanup
 ```
 
@@ -47,9 +47,9 @@ A launch runs in the background on Cloud Run (one to six minutes) and the page p
   server was replaced. The launch itself does not survive that: a redeploy, the kill
   switch or rotating the access code (each makes a new revision) stops a running launch.
   The stopping server gives it 8 seconds, then saves it as interrupted; a server that
-  died without warning is reported as interrupted after 8 minutes. Either way, an agent
+  died without warning is reported as interrupted after 8 minutes. Either way, a runtime
   it created is in the ledger, so the clean-up job deletes it. Avoid redeploying while
-  someone is creating an agent.
+  someone is creating a runtime.
 
 **What `--no-cpu-throttling` costs.** Billing becomes per instance: from the first
 request until about 15 minutes after the last one, the instance is billed whether it

@@ -3,7 +3,7 @@
 [project]
 name = "runta-tailor"
 version = "0.1.0"
-description = "Runta Tailor: budget-first setup prototype for Runta. Describe a task, get a sized agent with suspend policies, see the token savings."
+description = "Runta Tailor: budget-first setup prototype for Runta. Describe a task, get a sized runtime with suspend policies, see the token savings."
 requires-python = ">=3.11"
 # Each dependency is held to its current major version, so a future breaking
 # release cannot change behavior unnoticed.

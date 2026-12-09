@@ -24,7 +24,7 @@ mock: build  ## Demo with no keys and no network: http://localhost:5178
 mock-no-provider: build  ## Mock demo of the "add a model provider" screen
 	MOCK_MODE=1 MOCK_NO_PROVIDER=1 $(PYTHON) -m backend.server
 
-live: build  ## Real Runta + Anthropic calls (needs .env; creates a billable agent)
+live: build  ## Real Runta + Anthropic calls (needs .env; creates a billable runtime)
 	$(PYTHON) -m backend.server
 
 dev:  ## Page with live reload (run `make mock` in another terminal first)

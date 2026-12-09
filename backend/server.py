@@ -78,7 +78,7 @@ def public_deploy_config(settings: Settings) -> AppConfig:
     """Live mode plus the public deploy's protections, from the environment Cloud Run gives us.
 
     ALLOWED_ORIGIN      the Vercel address, e.g. https://runta-tailor.vercel.app
-    LAUNCH_ACCESS_CODE  the code "Create agent" asks for      (from Secret Manager)
+    LAUNCH_ACCESS_CODE  the code "Create runtime" asks for    (from Secret Manager)
     CLEANUP_TOKEN       what Cloud Scheduler sends to clean up (from Secret Manager)
     LAUNCH_ENABLED      the kill switch: 0 refuses every launch (default 1)
     STORAGE             where the ledger and the launches are kept: "firestore"

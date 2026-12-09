@@ -14,7 +14,7 @@ export const polling = { intervalMs: 2000 };
 const MAX_FAILED_POLLS = 15;
 
 const STEPS: Record<LaunchStep, string> = {
-  creating_agent: "Creating the agent",
+  creating_agent: "Creating the runtime",
   starting_runtime: "Waiting for its runtime to start",
   applying_policy: "Applying the suspend and token-saving policies",
   first_run: "Doing one sample run",
